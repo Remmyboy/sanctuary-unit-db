@@ -37,3 +37,11 @@ export const FACTION_EMBLEMS: Record<string, string> = {
   Chosen: '/art/factions/chosen.png',
   Guard: '/art/factions/guard.png',
 };
+
+/**
+ * PNG copies of the unit renders in public/renders/, which are WebP: made as
+ * the site builds (src/lib/og-renders.ts) for the link-preview card, whose
+ * renderer can't read WebP.
+ */
+export const RENDER_PNG_BASE = '/og/renders/';
+export const renderPngPath = (id: string) => `${RENDER_PNG_BASE}${id}.png`;

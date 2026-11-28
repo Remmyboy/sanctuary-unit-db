@@ -29,6 +29,7 @@ import { GameVersion } from '../components/GameVersion';
 import { HeadStat, PageHead } from '../components/PageHead';
 import { BalanceStrip, BalanceToggle } from '../components/BalanceToggle';
 import { parseBalance, type Balance } from '../lib/balance-patch';
+import { isPreviewBot } from '../lib/link-preview';
 
 // Filters, sort, search, the open unit, the view and the units picked for
 // comparison all live in the URL — same param names and comma-joined encoding
@@ -90,6 +91,19 @@ export const Route = createFileRoute('/')({
       },
     ],
   }),
+  // A shared /?unit= link, fetched by Discord or another link-preview crawler,
+  // gets a page describing that unit instead of the app, which crawlers can't
+  // run (see lib/link-preview). Everyone else falls through to the app.
+  server: {
+    handlers: {
+      GET: async ({ request, next }) => {
+        const url = new URL(request.url);
+        if (!url.searchParams.has('unit') || !isPreviewBot(request.headers.get('user-agent'))) return next();
+        const { unitEmbedResponse } = await import('../server/unit-embed');
+        return (await unitEmbedResponse(url)) ?? next();
+      },
+    },
+  },
   loaderDeps: ({ search }) => ({ balance: search.balance }),
   loader: ({ deps }) => loadData(deps.balance),
   component: BoardPage,

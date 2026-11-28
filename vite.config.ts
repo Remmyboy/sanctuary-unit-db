@@ -9,6 +9,8 @@ import { dirname, relative, resolve } from 'node:path';
 import { MODDING_SNAPSHOTS } from './src/content/modding/registry.ts';
 import { siteOrigin } from './src/lib/site-origin.ts';
 import { modBundle } from './src/lib/mod-bundle.ts';
+import { ogRenders } from './src/lib/og-renders.ts';
+import { PREVIEW_BOT_UA_PATTERN } from './src/lib/preview-bots.ts';
 
 // Where npm actually put the dependencies. Normally that's `node_modules`
 // right here and this is a no-op — but a git worktree has none of its own, so
@@ -19,6 +21,17 @@ import { modBundle } from './src/lib/mod-bundle.ts';
 // exist?") rather than a permission error, so it is worth naming here.
 // `npm run build` is unaffected either way.
 const DEPS_DIR = dirname(dirname(createRequire(import.meta.url).resolve('vite/package.json')));
+
+// See the nitro() plugin below. Nitro's type for a route leaves out `has`,
+// which Vercel's Build Output API supports, hence a const rather than inline.
+const PREVIEW_CRAWLER_ROUTE = {
+  src: '^/$',
+  has: [
+    { type: 'query', key: 'unit' },
+    { type: 'header', key: 'user-agent', value: PREVIEW_BOT_UA_PATTERN },
+  ],
+  dest: '/__server',
+};
 
 const contentRoot = resolve('src/content/modding/docs');
 
@@ -57,6 +70,9 @@ export default defineConfig(({ mode, command }) => {
 
   return {
     server: { port: 5173, fs: { allow: [process.cwd(), DEPS_DIR] } },
+    // The link-preview card's renderer is native code, used only on the
+    // server; the dev pre-bundler can't (and needn't) bundle it.
+    optimizeDeps: { exclude: ['@resvg/resvg-js'] },
     plugins: [
       ...fumadocsMdx(),
       tanstackStart({
@@ -81,10 +97,19 @@ export default defineConfig(({ mode, command }) => {
       // emits the Build Output API layout (.vercel/output) their platform
       // serves — without it the build has no shape Vercel recognises and
       // every route 404s.
-      nitro(),
+      //
+      // `/` is a prerendered file, and Vercel serves files before functions,
+      // so a crawler unfurling a shared /?unit= link would only ever get the
+      // generic page. This route, which Nitro puts ahead of the file check,
+      // sends those requests (and only those) to the server, where the `/`
+      // route answers with a page about the unit (src/lib/link-preview.ts).
+      // The function sees the original URL, so the query comes through.
+      nitro({ vercel: { config: { version: 3, routes: [PREVIEW_CRAWLER_ROUTE] } } }),
       viteReact(),
       // The mods page's "Download everything" zip, merged from the mod releases.
       modBundle(site),
+      // PNG copies of the unit renders for the link-preview card.
+      ogRenders(),
     ],
   };
 });

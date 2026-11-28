@@ -193,6 +193,31 @@ pre-framework site, so old shared links keep working. The router uses a custom
 search serializer (`src/router.tsx`) because every param here is a plain
 string and the default would JSON-quote numeric-looking values.
 
+### Link previews
+
+A unit link (`/?unit=ucn2304`, optionally `&balance=remmy`) pasted into
+Discord, Slack, X, Telegram and the like unfurls as that unit: its name and
+class, its headline numbers, the faction's colour, and a 1200×630 card with
+its render. Crawlers don't run JavaScript and `/` is a prerendered file, so
+a Vercel route in `vite.config.ts` (which Nitro puts ahead of the file check)
+sends `/` with a `unit` param _and_ a known crawler user agent to the server.
+There the `/` route's server handler answers with a small page of Open Graph
+tags (`src/server/unit-embed.ts`). Everyone else still gets the static page.
+
+The card is `GET /api/og/unit/<id>`, drawn by satori and resvg in
+`src/server/unit-card.tsx`. resvg can't read WebP, so the build also emits PNG
+copies of `public/renders/` at `/og/renders/` (`src/lib/og-renders.ts`) for it.
+The embed's image URL carries the data's Steam build as `?v=`, because Discord
+caches images by URL. The crawler list is `src/lib/preview-bots.ts`.
+
+To see what a crawler sees locally:
+
+```sh
+curl -A "Discordbot/2.0" "http://localhost:5173/?unit=ucn2304"
+```
+
+and open `http://localhost:5173/api/og/unit/ucn2304` for the card.
+
 `src/components/Header.tsx` renders the shared chrome and publishes the
 measured header height as `--header-h` so the sticky sidebar and column
 headers line up without a hard-coded offset that drifts whenever the chrome
