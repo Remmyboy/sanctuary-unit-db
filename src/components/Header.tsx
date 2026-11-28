@@ -91,6 +91,10 @@ export function Header() {
         <BrandMark size={26} />
         <span className="wordmark">
           Sanctuary<span>DB</span>
+          {/* A fan site, not the developers': said with a little stuck-on sign. */}
+          <span className="unofficial-sign" aria-hidden="true">
+            Unofficial
+          </span>
         </span>
       </Link>
       <span className="topbar-divider" aria-hidden="true" />
