@@ -14,6 +14,7 @@ export interface Me {
   isAdmin: boolean;
   isHost: boolean; // may create tournaments (granted by the admin)
   openMatchId: string | null; // a match in progress/reported/disputed — the header links to it
+  tournamentMatches: number; // open matches in running tournaments
 }
 
 export interface QueueModeStatus {

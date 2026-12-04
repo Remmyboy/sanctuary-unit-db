@@ -26,6 +26,7 @@ import {
   directorRemovePlayer,
   isTimezone,
   listTournaments,
+  playerHistory,
   loadTournament,
   moveTournament,
   setHost,
@@ -44,10 +45,33 @@ import {
   type SyncOutcome,
   type TournamentDetails,
 } from './tournaments';
+import {
+  acceptTime,
+  confirmReport,
+  deleteMessage,
+  disputeReport,
+  finishReplayUpload,
+  loadMatch,
+  myMatches,
+  postMessage,
+  proposeTimes,
+  reportSeries,
+  startReplayUpload,
+  withdrawProposal,
+  type GameReport,
+} from './tournament-matches';
 import { isBestOf } from '../lib/tournament/lifecycle';
+import { FACTIONS } from '../lib/mm';
 import { STAGE_FORMATS, type StageFormat, type StageSettings } from '../lib/tournament/stage';
 import type { EntryStatus } from '../lib/tournament/lifecycle';
-import type { Json, TournamentSummary, TournamentView } from '../lib/tournament/views';
+import type {
+  Json,
+  MatchPageView,
+  MyMatchView,
+  TournamentHistoryRow,
+  TournamentSummary,
+  TournamentView,
+} from '../lib/tournament/views';
 
 // ---- input helpers ------------------------------------------------------------
 
@@ -90,7 +114,7 @@ const idInput = (data: unknown): { id: string } => ({ id: uuid(obj(data).id) });
 
 // Deletes replay objects a reset left behind, after the transaction
 // committed. Best effort: a missed object is only wasted storage.
-async function cleanUp(outcome: SyncOutcome | void): Promise<void> {
+async function cleanUp(outcome: Pick<SyncOutcome, 'replayKeys'> | void): Promise<void> {
   if (!outcome || !storageConfigured()) return;
   await Promise.allSettled(outcome.replayKeys.map((k) => deleteObject(k)));
 }
@@ -455,3 +479,155 @@ export const officialMaps = createServerFn({ method: 'POST' }).handler(async ():
   const rows = await sql()<{ name: string }[]>`select distinct name from ladder_maps order by name`;
   return rows.map((r) => r.name);
 });
+
+// ---- matches ---------------------------------------------------------------------
+
+const matchInput = (data: unknown): { matchId: string } => ({ matchId: uuid(obj(data).matchId, 'matchId') });
+
+export const tournamentMatch = createServerFn({ method: 'POST' })
+  .validator(matchInput)
+  .handler(async ({ data }): Promise<MatchPageView | null> =>
+    loadMatch(await loadSessionPlayer(), data.matchId),
+  );
+
+export const tournamentMyMatches = createServerFn({ method: 'POST' }).handler(
+  async (): Promise<MyMatchView[]> => {
+    const me = await loadSessionPlayer();
+    return me ? myMatches(me) : [];
+  },
+);
+
+const faction = (v: unknown): string | null => {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v !== 'string' || !(FACTIONS as readonly string[]).includes(v))
+    throw new Error('Unknown faction.');
+  return v;
+};
+
+export const tournamentReport = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { matchId: string; games: GameReport[] } => {
+    const d = obj(data);
+    if (!Array.isArray(d.games) || d.games.length < 1 || d.games.length > 9) {
+      throw new Error('Report between one and nine games.');
+    }
+    const games = d.games.map((g): GameReport => {
+      const x = obj(g);
+      if (x.winner !== 'a' && x.winner !== 'b') throw new Error('Every game needs a winner.');
+      return { winner: x.winner, aFaction: faction(x.aFaction), bFaction: faction(x.bFaction) };
+    });
+    return { ...matchInput(data), games };
+  })
+  .handler(async ({ data }): Promise<void> => {
+    await cleanUp(await reportSeries(await requirePlayer(), data.matchId, data.games));
+  });
+
+export const tournamentConfirm = createServerFn({ method: 'POST' })
+  .validator(matchInput)
+  .handler(async ({ data }): Promise<void> => {
+    await cleanUp(await confirmReport(await requirePlayer(), data.matchId));
+  });
+
+export const tournamentDispute = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { matchId: string; reason: string } => {
+    const d = obj(data);
+    const reason = typeof d.reason === 'string' ? d.reason.trim().slice(0, 500) : '';
+    return { ...matchInput(data), reason };
+  })
+  .handler(async ({ data }): Promise<void> => {
+    await disputeReport(await requirePlayer(), data.matchId, data.reason);
+  });
+
+export const tournamentPropose = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { matchId: string; slots: Date[] } => {
+    const d = obj(data);
+    if (!Array.isArray(d.slots) || d.slots.length < 1 || d.slots.length > 5) {
+      throw new Error('Offer between one and five times.');
+    }
+    const slots = d.slots.map((v) => {
+      const date = optionalDate(v, 'Time');
+      if (!date) throw new Error('Every time needs a date.');
+      return date;
+    });
+    return { ...matchInput(data), slots };
+  })
+  .handler(async ({ data }): Promise<void> => {
+    await proposeTimes(await requirePlayer(), data.matchId, data.slots);
+  });
+
+export const tournamentAcceptTime = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { proposalId: string; slot: Date } => {
+    const d = obj(data);
+    const slot = optionalDate(d.slot, 'Time');
+    if (!slot) throw new Error('Pick a time.');
+    return { proposalId: uuid(d.proposalId, 'proposalId'), slot };
+  })
+  .handler(async ({ data }): Promise<void> => {
+    await acceptTime(await requirePlayer(), data.proposalId, data.slot);
+  });
+
+export const tournamentWithdrawTimes = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { proposalId: string } => ({
+    proposalId: uuid(obj(data).proposalId, 'proposalId'),
+  }))
+  .handler(async ({ data }): Promise<void> => {
+    await withdrawProposal(await requirePlayer(), data.proposalId);
+  });
+
+export const tournamentPost = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { matchId: string; body: string } => ({
+    ...matchInput(data),
+    body: text(obj(data).body, 'A message', 1, 1000),
+  }))
+  .handler(async ({ data }): Promise<void> => {
+    await postMessage(await requirePlayer(), data.matchId, data.body);
+  });
+
+export const tournamentDeleteMessage = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { messageId: string } => ({
+    messageId: uuid(obj(data).messageId, 'messageId'),
+  }))
+  .handler(async ({ data }): Promise<void> => {
+    await deleteMessage(await requirePlayer(), data.messageId);
+  });
+
+const gameInput = (data: unknown): { matchId: string; gameNo: number } => {
+  const gameNo = optionalInt(obj(data).gameNo, 'Game', 1, 9);
+  if (gameNo === undefined) throw new Error('gameNo required');
+  return { ...matchInput(data), gameNo };
+};
+
+export const tournamentReplayStart = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { matchId: string; gameNo: number; sizeBytes: number } => {
+    const sizeBytes = optionalInt(obj(data).sizeBytes, 'Size', 1, 1024 * 1024 * 1024);
+    if (sizeBytes === undefined) throw new Error('sizeBytes required');
+    return { ...gameInput(data), sizeBytes };
+  })
+  .handler(async ({ data }): Promise<{ putUrl: string }> => {
+    requireStorage();
+    return startReplayUpload(await requirePlayer(), data.matchId, data.gameNo, data.sizeBytes);
+  });
+
+export const tournamentReplayDone = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { matchId: string; gameNo: number; fileName: string } => {
+    const fileName = obj(data).fileName;
+    if (typeof fileName !== 'string' || !/\.sanreplay$/i.test(fileName)) {
+      throw new Error('Replays are .sanreplay files.');
+    }
+    return { ...gameInput(data), fileName };
+  })
+  .handler(async ({ data }): Promise<void> => {
+    requireStorage();
+    await finishReplayUpload(await requirePlayer(), data.matchId, data.gameNo, data.fileName);
+  });
+
+// A player's tournaments, for their profile.
+export const tournamentHistory = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { steamId: string } => {
+    const steamId = obj(data).steamId;
+    if (typeof steamId !== 'string' || !/^\d{17}$/.test(steamId)) throw new Error('steamId required');
+    return { steamId };
+  })
+  .handler(async ({ data }): Promise<TournamentHistoryRow[]> => {
+    const [p] = await sql()<{ id: string }[]>`select id from players where steam_id = ${data.steamId}`;
+    return p ? playerHistory(p.id) : [];
+  });

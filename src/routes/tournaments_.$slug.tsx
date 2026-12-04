@@ -1,15 +1,16 @@
 // A tournament's public page, the one hosts share: banner, what it is, when,
-// the signup button, the rules, who's in, and the stages as they're played.
-// Bracket and standings views and match pages arrive with the player-facing
-// step (docs/tournaments-plan.md); for now a stage lists its matches.
+// the signup button, the rules, who's in, the stages as they're played
+// (brackets and standings, each match linking to its page), and the final
+// places once it's over.
 
 import { useCallback, useEffect, useState } from 'react';
 import { Link, createFileRoute } from '@tanstack/react-router';
 import { RichDoc } from '../components/tournament/RichDoc';
+import { StageDisplay } from '../components/tournament/StageDisplay';
 import { loadMe } from '../lib/auth';
 import { signInHref } from '../lib/return-to';
 import { cleanDoc, docText } from '../lib/tournament/rich-doc';
-import { FORMAT_LABEL, STATUS_LABEL, formatWhen, roundLabel } from '../lib/tournament/labels';
+import { FORMAT_LABEL, MATCH_STATE_LABEL, STATUS_LABEL, formatWhen } from '../lib/tournament/labels';
 import { errorText } from '../lib/tournament/upload';
 import {
   tournamentCheckIn,
@@ -19,7 +20,7 @@ import {
   tournamentWithdraw,
 } from '../server/tournament-fns';
 import type { Me } from '../lib/ladder-types';
-import type { StageView, TournamentView } from '../lib/tournament/views';
+import type { PlayerRef, TournamentView } from '../lib/tournament/views';
 
 export const Route = createFileRoute('/tournaments_/$slug')({
   ssr: false,
@@ -76,6 +77,16 @@ function TournamentPage() {
   }
 
   const doc = cleanDoc(t.description);
+  const refs = new Map<string, PlayerRef>(t.entries.map((e) => [e.player.id, e.player]));
+  const meId = me?.playerId ?? null;
+  const myMatch = meId
+    ? t.stages
+        .flatMap((s) => s.matches)
+        .find(
+          (m) =>
+            ['ready', 'reported', 'disputed'].includes(m.state) && (m.a?.id === meId || m.b?.id === meId),
+        )
+    : undefined;
   const playing = t.entries.filter((e) => e.status === 'registered');
   const waiting = t.entries.filter((e) => e.status === 'waitlisted');
 
@@ -109,6 +120,48 @@ function TournamentPage() {
         </div>
       </header>
 
+      {myMatch && (
+        <Link
+          to="/tournaments/$slug/match/$matchId"
+          params={{ slug: t.slug, matchId: myMatch.id }}
+          className="t-callout"
+        >
+          <strong>Your match:</strong> vs {(myMatch.a?.id === meId ? myMatch.b : myMatch.a)?.name} ·{' '}
+          {MATCH_STATE_LABEL[myMatch.state]}
+          {myMatch.deadline && <> · deadline {formatWhen(myMatch.deadline)}</>} →
+        </Link>
+      )}
+
+      {t.placements.length > 0 && (
+        <section className="t-section">
+          <h2>Final standings</h2>
+          <ol className="t-placements">
+            {t.placements.map((p) => (
+              <li key={p.playerId} data-place={p.place <= 3 ? p.place : undefined}>
+                <span className="t-place">{p.label}</span>
+                <Link to="/ladder/player/$steamId" params={{ steamId: refs.get(p.playerId)?.steamId ?? '' }}>
+                  {refs.get(p.playerId)?.name ?? 'Player'}
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {[...t.stages]
+        .filter((s) => s.status === 'active' || s.status === 'complete')
+        .reverse()
+        .map((s) => (
+          <StageDisplay
+            key={s.id}
+            slug={t.slug}
+            stage={s}
+            multi={t.stages.length > 1}
+            players={refs}
+            meId={meId}
+          />
+        ))}
+
       <RichDoc doc={doc} />
 
       <section className="t-section">
@@ -137,12 +190,6 @@ function TournamentPage() {
           <p className="hint">Waitlist: {waiting.map((e) => e.player.name).join(', ')}</p>
         )}
       </section>
-
-      {t.stages
-        .filter((s) => s.status === 'active' || s.status === 'complete')
-        .map((s) => (
-          <StageMatches key={s.id} stage={s} multi={t.stages.length > 1} />
-        ))}
     </main>
   );
 }
@@ -281,50 +328,5 @@ export function ProfileForm({ onSaved }: { onSaved: () => Promise<void> }) {
       </button>
       {error && <p className="t-error">{error}</p>}
     </form>
-  );
-}
-
-function StageMatches({ stage, multi }: { stage: StageView; multi: boolean }) {
-  const groups = new Map<string, typeof stage.matches>();
-  for (const m of stage.matches) {
-    if (m.state === 'skipped') continue;
-    const k = `${m.side}:${m.round}`;
-    groups.set(k, [...(groups.get(k) ?? []), m]);
-  }
-  const roundsPerSide = (side: string) =>
-    Math.max(...stage.matches.filter((m) => m.side === side).map((m) => m.round));
-  return (
-    <section className="t-section">
-      <h2>
-        {multi ? `Stage ${stage.stageNo}: ` : ''}
-        {FORMAT_LABEL[stage.format]}
-      </h2>
-      {[...groups.entries()].map(([k, matches]) => {
-        const [side, round] = [matches[0].side, matches[0].round];
-        return (
-          <div key={k} className="t-round">
-            <h3>{roundLabel(stage.format, side, round, roundsPerSide(side))}</h3>
-            <ul className="t-matches">
-              {matches.map((m) => (
-                <li key={m.id} data-state={m.state}>
-                  {m.group !== null && <span className="dim">Group {m.group} · </span>}
-                  <span className={m.winnerId && m.winnerId === m.a?.id ? 't-won' : undefined}>
-                    {m.a?.name ?? (m.state === 'pending' ? 'TBD' : 'bye')}
-                  </span>
-                  {m.state === 'final' ? ` ${m.aGames}–${m.bGames} ` : ' vs '}
-                  <span className={m.winnerId && m.winnerId === m.b?.id ? 't-won' : undefined}>
-                    {m.b?.name ?? (m.state === 'pending' ? 'TBD' : 'bye')}
-                  </span>
-                  {m.state === 'forfeit' && <span className="dim"> (forfeit)</span>}
-                </li>
-              ))}
-            </ul>
-          </div>
-        );
-      })}
-      {stage.status === 'active' && stage.matches.length > 0 && (
-        <p className="hint">Bracket and standings views, and reporting results, are on their way.</p>
-      )}
-    </section>
   );
 }

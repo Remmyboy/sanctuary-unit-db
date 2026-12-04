@@ -48,9 +48,14 @@ export function AuthChip() {
           Your match
         </Link>
       )}
-      {(me.isHost || me.isAdmin) && (
+      {(me.isHost || me.isAdmin || me.tournamentMatches > 0) && (
         <Link to="/tournaments" className="navlink" activeProps={{ className: 'navlink active' }}>
           Tournaments
+          {me.tournamentMatches > 0 && (
+            <span className="nav-count" title="Your open tournament matches">
+              {me.tournamentMatches}
+            </span>
+          )}
         </Link>
       )}
       {me.isAdmin && (

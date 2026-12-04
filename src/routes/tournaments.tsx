@@ -1,16 +1,17 @@
-// Tournaments: the ones open or running, past ones, and (for hosts) their
-// own, with the button that starts a new one. Not on the site nav yet: the
+// Tournaments: the signed-in player's open matches, the tournaments open or
+// running, past ones, and (for hosts) their own, with the button that starts
+// a new one. Not on the site nav yet: the
 // module is opened up once players can report results (docs/tournaments-plan.md).
 
 import { useEffect, useState } from 'react';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { PageHead } from '../components/PageHead';
 import { loadMe } from '../lib/auth';
-import { FORMAT_LABEL, STATUS_LABEL, formatWhen } from '../lib/tournament/labels';
+import { FORMAT_LABEL, MATCH_STATE_LABEL, STATUS_LABEL, formatWhen, fromNow } from '../lib/tournament/labels';
 import { errorText } from '../lib/tournament/upload';
-import { tournamentCreate, tournamentsList } from '../server/tournament-fns';
+import { tournamentCreate, tournamentMyMatches, tournamentsList } from '../server/tournament-fns';
 import type { Me } from '../lib/ladder-types';
-import type { TournamentSummary } from '../lib/tournament/views';
+import type { MyMatchView, TournamentSummary } from '../lib/tournament/views';
 
 type Scope = 'open' | 'past' | 'mine';
 
@@ -68,6 +69,7 @@ function TournamentsPage() {
           </Link>
         )}
       </div>
+      {me && me.tournamentMatches > 0 && <MyMatches />}
       <TournamentList key={scope} scope={scope} />
     </>
   );
@@ -163,5 +165,44 @@ function TournamentList({ scope }: { scope: Scope }) {
         </div>
       )}
     </main>
+  );
+}
+
+const WAITING: Record<NonNullable<MyMatchView['waitingOnMe']>, string> = {
+  report: 'Report the result',
+  confirm: 'Confirm the result',
+  schedule: 'Answer a time offer',
+};
+
+function MyMatches() {
+  const [rows, setRows] = useState<MyMatchView[]>([]);
+  useEffect(() => {
+    void tournamentMyMatches()
+      .then(setRows)
+      .catch(() => {});
+  }, []);
+  if (rows.length === 0) return null;
+  return (
+    <section className="t-list t-my-matches">
+      <h2>Your matches</h2>
+      <ul>
+        {rows.map((m) => (
+          <li key={m.matchId}>
+            <Link
+              to="/tournaments/$slug/match/$matchId"
+              params={{ slug: m.tournament.slug, matchId: m.matchId }}
+            >
+              vs <strong>{m.opponent?.name ?? 'TBD'}</strong>
+            </Link>{' '}
+            <span className="dim">
+              in {m.tournament.title} · {MATCH_STATE_LABEL[m.state]}
+              {m.scheduledAt && ` · ${formatWhen(m.scheduledAt)}`}
+              {m.deadline && ` · deadline ${fromNow(m.deadline)}`}
+            </span>
+            {m.waitingOnMe && <span className="badge warn">{WAITING[m.waitingOnMe]}</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

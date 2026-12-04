@@ -16,6 +16,7 @@ interface PlayerRow {
   is_host: boolean;
   banned_at: Date | null;
   open_match_id: string | null;
+  tournament_matches: number;
 }
 
 // One round trip: this runs at the top of every server function, so the
@@ -29,7 +30,12 @@ export async function loadSessionPlayer(): Promise<Me | null> {
            (select mp.match_id
             from match_participants mp join matches m on m.id = mp.match_id
             where mp.player_id = p.id and m.status in ('in_progress', 'reported', 'disputed')
-            limit 1) as open_match_id
+            limit 1) as open_match_id,
+           (select count(*)::int
+            from tournament_matches tm
+            join tournament_stages ts on ts.id = tm.stage_id join tournaments t on t.id = ts.tournament_id
+            where (tm.player_a = p.id or tm.player_b = p.id) and tm.state in ('ready', 'reported', 'disputed')
+              and t.status = 'active') as tournament_matches
     from players p where p.id = ${session.playerId}`;
   const player = rows[0];
   if (!player || player.banned_at) return null;
@@ -41,6 +47,7 @@ export async function loadSessionPlayer(): Promise<Me | null> {
     isAdmin: player.is_admin,
     isHost: player.is_host,
     openMatchId: player.open_match_id,
+    tournamentMatches: player.tournament_matches,
   };
 }
 

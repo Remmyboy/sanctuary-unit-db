@@ -15,6 +15,7 @@ const migrationsDir = join(process.cwd(), 'supabase', 'migrations');
 let pg: PGlite;
 let server: PGLiteSocketServer;
 let t: typeof import('./tournaments');
+let tm: typeof import('./tournament-matches');
 let db: typeof import('./db');
 
 beforeAll(async () => {
@@ -30,6 +31,7 @@ beforeAll(async () => {
   process.env.DATABASE_URL = `postgres://postgres:postgres@127.0.0.1:${port}/postgres`;
   db = await import('./db');
   t = await import('./tournaments');
+  tm = await import('./tournament-matches');
 }, 60_000);
 
 afterAll(async () => {
@@ -66,6 +68,7 @@ async function player(opts: { host?: boolean; profile?: boolean; rating?: number
     isAdmin: false,
     isHost: opts.host ?? false,
     openMatchId: null,
+    tournamentMatches: 0,
   };
 }
 
@@ -340,6 +343,17 @@ describe('guards', () => {
     expect((await t.loadTournament(id, host))!.status).toBe('cancelled');
   });
 
+  it('lists open, past and own tournaments', async () => {
+    const host = await player({ host: true });
+    const { id } = await t.createTournament(host, 'Listed Cup');
+    const open = async () => (await t.listTournaments('open', null)).map((x) => x.id);
+    expect(await open()).not.toContain(id); // drafts aren't listed
+    expect((await t.listTournaments('mine', host)).map((x) => x.id)).toEqual([id]);
+    await t.moveTournament(host, id, 'open-signups');
+    expect(await open()).toContain(id);
+    expect((await t.listTournaments('past', null)).map((x) => x.id)).not.toContain(id);
+  });
+
   it('makes unique slugs', async () => {
     const host = await player({ host: true });
     const a = await t.createTournament(host, 'Same Name');
@@ -361,4 +375,146 @@ describe('guards', () => {
       }),
     ).rejects.toThrow(/3 maps/);
   });
+});
+
+// A four-player bracket, started, best of `bestOf`.
+async function runningBracket(title: string, bestOf = 1) {
+  const host = await player({ host: true });
+  const { id } = await t.createTournament(host, title);
+  await t.moveTournament(host, id, 'open-signups');
+  const ps = await Promise.all([1500, 1400, 1300, 1200].map((rating) => player({ rating })));
+  for (const p of ps) await t.signUp(p, id);
+  await t.moveTournament(host, id, 'close-signups');
+  await setUpRounds(host, id, bestOf);
+  await t.startStage(host, id);
+  const view = (await t.loadTournament(id, host))!;
+  const semi = view.stages[0].matches.find((m) => m.key === 'W1-1')!;
+  const byId = new Map(ps.map((p) => [p.playerId, p]));
+  return { host, id, ps, semi, a: byId.get(semi.a!.id)!, b: byId.get(semi.b!.id)! };
+}
+
+describe('playing a match', () => {
+  it('reports, confirms, rates and opens the next match', async () => {
+    const { host, id, semi, a, b } = await runningBracket('Report Cup', 3);
+    const stranger = await player();
+
+    // Only the players (or the director) report, and the series must add up.
+    await expect(tm.reportSeries(stranger, semi.id, [])).rejects.toThrow(/two players/);
+    await expect(
+      tm.reportSeries(a, semi.id, [{ winner: 'a', aFaction: null, bFaction: null }]),
+    ).rejects.toThrow(/2 game wins/);
+
+    const games = [
+      { winner: 'a' as const, aFaction: 'EDA', bFaction: 'Guard' },
+      { winner: 'b' as const, aFaction: 'EDA', bFaction: 'Guard' },
+      { winner: 'a' as const, aFaction: 'Chosen', bFaction: 'Guard' },
+    ];
+    await tm.reportSeries(a, semi.id, games);
+    let page = (await tm.loadMatch(b, semi.id))!;
+    expect(page.match.state).toBe('reported');
+    expect(page.games.map((g) => g.winnerId)).toEqual([a.playerId, b.playerId, a.playerId]);
+    expect(page.me.canConfirm).toBe(true);
+    expect((await tm.loadMatch(a, semi.id))!.me.canConfirm).toBe(false);
+    // Nothing is rated until it's confirmed.
+    expect(await tournamentRating(a.playerId)).toBeNull();
+
+    // The reporter can't confirm their own report.
+    await expect(tm.confirmReport(a, semi.id)).rejects.toThrow(/opponent/);
+    await tm.confirmReport(b, semi.id);
+    page = (await tm.loadMatch(stranger, semi.id))!;
+    expect([page.match.state, page.match.winnerId, page.match.aGames, page.match.bGames]).toEqual([
+      'final',
+      a.playerId,
+      2,
+      1,
+    ]);
+    expect(page.decidedBy).toBe('players');
+    // Outsiders don't see Discord handles or the thread.
+    expect(page.a!.discordHandle).toBeNull();
+    expect((await tournamentRating(a.playerId))!.games_played).toBe(3);
+
+    const view = (await t.loadTournament(id, host))!;
+    expect(view.stages[0].matches.find((m) => m.key === 'W2-1')!.a?.id).toBe(a.playerId);
+  }, 60_000);
+
+  it('handles a dispute, a re-report and the 24-hour auto-confirm', async () => {
+    const { id, semi, a, b, host } = await runningBracket('Dispute Cup');
+    await tm.reportSeries(a, semi.id, [{ winner: 'a', aFaction: null, bFaction: null }]);
+    await tm.disputeReport(b, semi.id, 'I won that');
+    let page = (await tm.loadMatch(a, semi.id))!;
+    expect(page.match.state).toBe('disputed');
+    expect(page.messages.at(-1)!.body).toBe('Disputed the reported result: I won that');
+
+    // b reports their version; a doesn't answer for a day.
+    await tm.reportSeries(b, semi.id, [{ winner: 'b', aFaction: null, bFaction: null }]);
+    await pg.query(`update tournament_matches set reported_at = now() - interval '25 hours' where id = $1`, [
+      semi.id,
+    ]);
+    page = (await tm.loadMatch(a, semi.id))!;
+    expect(page.match.state).toBe('reported'); // reading a match alone doesn't move the clock
+    await t.loadTournament(id, host); // a tournament read does
+    page = (await tm.loadMatch(a, semi.id))!;
+    expect([page.match.state, page.match.winnerId, page.decidedBy]).toEqual(['final', b.playerId, 'auto']);
+  }, 60_000);
+
+  it('lets the director settle a match outright', async () => {
+    const { host, semi, b } = await runningBracket('Director Cup');
+    await tm.reportSeries(host, semi.id, [{ winner: 'b', aFaction: null, bFaction: null }]);
+    const page = (await tm.loadMatch(host, semi.id))!;
+    expect([page.match.state, page.match.winnerId, page.decidedBy]).toEqual([
+      'final',
+      b.playerId,
+      'director',
+    ]);
+  }, 60_000);
+
+  it('schedules by offer and acceptance, and keeps the thread private', async () => {
+    const { semi, a, b } = await runningBracket('Schedule Cup');
+    const later = (h: number) => new Date(Date.now() + h * 3600_000);
+    await expect(tm.proposeTimes(a, semi.id, [new Date(Date.now() - 60_000)])).rejects.toThrow(/future/);
+    await tm.proposeTimes(a, semi.id, [later(2), later(4)]);
+    let page = (await tm.loadMatch(b, semi.id))!;
+    const offer = page.proposals.at(-1)!;
+    expect(offer.slots).toHaveLength(2);
+    await expect(tm.acceptTime(a, offer.id, new Date(offer.slots[0]))).rejects.toThrow(/opponent/);
+    await expect(tm.acceptTime(b, offer.id, later(9))).rejects.toThrow(/offered/);
+    await tm.acceptTime(b, offer.id, new Date(offer.slots[1]));
+    page = (await tm.loadMatch(b, semi.id))!;
+    expect(page.match.scheduledAt).toBe(offer.slots[1]);
+
+    // A counter-offer replaces the open one.
+    await tm.proposeTimes(b, semi.id, [later(6)]);
+    await tm.proposeTimes(a, semi.id, [later(8)]);
+    page = (await tm.loadMatch(a, semi.id))!;
+    expect(page.proposals.filter((p) => p.status === 'open')).toHaveLength(1);
+
+    await tm.postMessage(a, semi.id, 'gl hf');
+    const stranger = await player();
+    await expect(tm.postMessage(stranger, semi.id, 'hi')).rejects.toThrow(/two players/);
+    expect((await tm.loadMatch(stranger, semi.id))!.messages).toEqual([]);
+    const mine = (await tm.loadMatch(b, semi.id))!.messages.at(-1)!;
+    expect(mine.body).toBe('gl hf');
+    await expect(tm.deleteMessage(b, mine.id)).rejects.toThrow(/your message/);
+    await tm.deleteMessage(a, mine.id);
+    expect((await tm.loadMatch(b, semi.id))!.messages.at(-1)!.body).toBeNull();
+
+    const open = await tm.myMatches(b);
+    expect(open.map((m) => [m.matchId, m.waitingOnMe])).toEqual([[semi.id, 'schedule']]);
+  }, 60_000);
+});
+
+describe('results', () => {
+  it('gives final places and a profile history', async () => {
+    const { host, id, ps } = await runningBracket('Places Cup');
+    for (let i = 0; i < 3; i++) {
+      const view = (await t.loadTournament(id, host))!;
+      const m = view.stages[0].matches.find((x) => x.state === 'ready')!;
+      await tm.reportSeries(host, m.id, [{ winner: 'a', aFaction: null, bFaction: null }]);
+    }
+    const view = (await t.loadTournament(id, host))!;
+    expect(view.status).toBe('finished');
+    expect(view.placements.map((p) => p.label)).toEqual(['1st', '2nd', '3rd–4th', '3rd–4th']);
+    const history = await t.playerHistory(ps[0].playerId);
+    expect(history[0]).toMatchObject({ title: 'Places Cup', status: 'finished', label: '1st', players: 4 });
+  }, 60_000);
 });

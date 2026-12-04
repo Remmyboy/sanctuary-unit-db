@@ -5,6 +5,7 @@
 // Server only: imported by tournament-fns.ts handlers, never by client code.
 
 import { sql, transaction, type Tx } from './db';
+import type postgres from 'postgres';
 import {
   canDelete,
   canMoveTo,
@@ -14,6 +15,7 @@ import {
   isBestOf,
   playersCanSignUp,
   promotions,
+  scoreSeries,
   signupStatus,
   slugify,
   type Entry,
@@ -22,10 +24,14 @@ import {
 } from '../lib/tournament/lifecycle';
 import { advanceFromGroups } from '../lib/tournament/advance';
 import { cleanDoc } from '../lib/tournament/rich-doc';
+import { placeLabels, tournamentPlacements } from '../lib/tournament/results';
+import type { Placement } from '../lib/tournament/types';
 import {
   DECIDED_STATES,
+  stagePlacements,
   stageProblem,
   stageRounds,
+  stageStandings,
   stageTables,
   syncStage,
   type MatchState,
@@ -37,9 +43,11 @@ import type {
   EntryView,
   Json,
   MatchView,
+  PlacementView,
   PlayerRef,
   RoundView,
   StageView,
+  TournamentHistoryRow,
   TournamentSummary,
   TournamentView,
 } from '../lib/tournament/views';
@@ -72,8 +80,9 @@ interface StageRow {
   seeds: string[] | null;
 }
 
-interface MatchRow {
+export interface MatchRow {
   id: string;
+  stage_id: string;
   key: string;
   side: string;
   round: number;
@@ -85,6 +94,11 @@ interface MatchRow {
   winner_id: string | null;
   a_games: number;
   b_games: number;
+  decided_by: 'players' | 'auto' | 'director' | null;
+  reported_by: string | null;
+  reported_at: Date | null;
+  final_at: Date | null;
+  scheduled_at: Date | null;
 }
 
 interface EntryRow {
@@ -179,12 +193,34 @@ async function finishCheckin(tx: Tx, t: TournamentRow): Promise<void> {
   await enterSeeding(tx, t);
 }
 
+// A report the opponent hasn't answered stands after this long.
+export const AUTO_CONFIRM_MS = 24 * 60 * 60 * 1000;
+
 // Time-driven moves, applied lazily whenever a tournament is touched: check-in
-// opens and closes on the times the director set.
+// opens and closes on the times the director set, and reports nobody answered
+// are accepted.
 async function tick(tx: Tx, t: TournamentRow, now = new Date()): Promise<void> {
-  if (!t.checkin_enabled || !t.checkin_opens_at || !t.checkin_closes_at) return;
-  if (t.status === 'signups' && now >= t.checkin_opens_at) await setStatus(tx, t, 'checkin');
-  if (t.status === 'checkin' && now >= t.checkin_closes_at) await finishCheckin(tx, t);
+  if (t.checkin_enabled && t.checkin_opens_at && t.checkin_closes_at) {
+    if (t.status === 'signups' && now >= t.checkin_opens_at) await setStatus(tx, t, 'checkin');
+    if (t.status === 'checkin' && now >= t.checkin_closes_at) await finishCheckin(tx, t);
+  }
+  if (t.status === 'active') await autoConfirm(tx, t, now);
+}
+
+async function autoConfirm(tx: Tx, t: TournamentRow, now: Date): Promise<void> {
+  const due = await tx<{ id: string }[]>`
+    select m.id from tournament_matches m join tournament_stages s on s.id = m.stage_id
+    where s.tournament_id = ${t.id} and m.state = 'reported'
+      and m.reported_at <= ${new Date(now.getTime() - AUTO_CONFIRM_MS)}
+    order by m.reported_at`;
+  for (const { id } of due) {
+    // An earlier confirmation's re-sync can reset a later report.
+    const [still] = await tx<{ state: MatchState }[]>`select state from tournament_matches where id = ${id}`;
+    if (still?.state !== 'reported') continue;
+    // Replays of anything that re-sync reset are left in R2: rare, and
+    // harmless (nothing points at them).
+    await finalizeMatch(tx, t, id, 'auto');
+  }
 }
 
 // Runs `fn` with the tournament locked and its clock caught up.
@@ -202,8 +238,12 @@ export async function catchUpClock(id: string): Promise<void> {
   const rows = await sql()<{ due: boolean }[]>`
     select (checkin_enabled and (
               (status = 'signups' and now() >= checkin_opens_at) or
-              (status = 'checkin' and now() >= checkin_closes_at))) as due
-    from tournaments where id = ${id}`;
+              (status = 'checkin' and now() >= checkin_closes_at)))
+        or (status = 'active' and exists (
+              select 1 from tournament_matches m join tournament_stages s on s.id = m.stage_id
+              where s.tournament_id = t.id and m.state = 'reported'
+                and m.reported_at <= ${new Date(Date.now() - AUTO_CONFIRM_MS)})) as due
+    from tournaments t where id = ${id}`;
   if (rows[0]?.due) await withTournament(id, async () => {});
 }
 
@@ -312,6 +352,48 @@ async function syncAllStages(tx: Tx, t: TournamentRow): Promise<SyncOutcome> {
     out.complete &&= r.complete;
   }
   return out;
+}
+
+// ---- results ----------------------------------------------------------------------
+
+// A round's best-of: as the director set it, else the stage default.
+export async function roundBestOf(tx: Tx | postgres.Sql, stageId: string, side: string, round: number) {
+  const [r] = await tx<{ best_of: number }[]>`
+    select best_of from tournament_rounds where stage_id = ${stageId} and side = ${side} and round = ${round}`;
+  if (r) return r.best_of;
+  const [s] = await tx<
+    { settings: StageSettings }[]
+  >`select settings from tournament_stages where id = ${stageId}`;
+  return s?.settings.bestOf ?? 1;
+}
+
+// Makes a match's reported games its result: the score worked out from the
+// games, every game rated, and the stage re-synced (which opens the matches
+// waiting on this one).
+export async function finalizeMatch(
+  tx: Tx,
+  t: TournamentRow,
+  matchId: string,
+  decidedBy: 'players' | 'auto' | 'director',
+): Promise<SyncOutcome> {
+  const [m] = await tx<MatchRow[]>`select * from tournament_matches where id = ${matchId}`;
+  if (!m?.player_a || !m.player_b) throw new Error('This match has no result to confirm.');
+  const games = await tx<{ game_no: number; winner_id: string }[]>`
+    select game_no, winner_id from tournament_games where match_id = ${matchId} order by game_no`;
+  const bestOf = await roundBestOf(tx, m.stage_id, m.side, m.round);
+  const score = scoreSeries(
+    bestOf,
+    m.player_a,
+    m.player_b,
+    games.map((g) => g.winner_id),
+  );
+  if ('error' in score) throw new Error(score.error);
+  await tx`
+    update tournament_matches set state = 'final', winner_id = ${score.winner}, a_games = ${score.aGames},
+      b_games = ${score.bGames}, decided_by = ${decidedBy}, final_at = now(), updated_at = now()
+    where id = ${matchId}`;
+  for (const g of games) await tx`select apply_tournament_game(${matchId}, ${g.game_no})`;
+  return syncStageRows(tx, t, m.stage_id);
 }
 
 // ---- creating and editing --------------------------------------------------------
@@ -783,14 +865,13 @@ export async function listTournaments(
            (select array_agg(s.format order by s.stage_no) from tournament_stages s
              where s.tournament_id = t.id) as formats
     from tournaments t join players p on p.id = t.host_id
-    where ${
-      scope === 'open'
-        ? sql()`t.status in ('signups', 'checkin', 'seeding', 'active')`
-        : scope === 'past'
-          ? sql()`t.status = 'finished'`
-          : sql()`t.host_id = ${me?.playerId ?? null}`
-    }
-    order by coalesce(t.starts_at, t.created_at) ${scope === 'past' ? sql()`desc` : sql()`asc`}
+    -- Plain parameters, not nested sql fragments: the guarded client runs
+    -- every tagged template as a query of its own.
+    where (${scope}::text = 'open' and t.status in ('signups', 'checkin', 'seeding', 'active'))
+       or (${scope}::text = 'past' and t.status = 'finished')
+       or (${scope}::text = 'mine' and t.host_id = ${me?.playerId ?? null}::uuid)
+    order by case when ${scope}::text = 'past' then coalesce(t.finished_at, t.starts_at, t.created_at) end desc,
+             coalesce(t.starts_at, t.created_at)
     limit 100`;
   return rows.map((r) => ({
     id: r.id,
@@ -924,8 +1005,18 @@ export async function loadTournament(id: string, me: Me | null): Promise<Tournam
         s.status === 'complete' && s.seeds
           ? stageTables(s.format, s.settings, s.seeds, stageMatches.map(toStageMatch), removed)
           : [],
+      standings: s.seeds
+        ? stageStandings(s.format, s.settings, s.seeds, stageMatches.map(toStageMatch), removed)
+        : [],
     };
   });
+
+  let placements: PlacementView[] = [];
+  if (t.status === 'finished') {
+    const places = finalPlaces(stageRows, matches, removed);
+    const labels = placeLabels(places);
+    placements = places.map((p) => ({ playerId: p.player, place: p.place, label: labels.get(p.player)! }));
+  }
 
   const entryViews: EntryView[] = entries.map((e) => ({
     player: refs.get(e.player_id)!,
@@ -973,6 +1064,75 @@ export async function loadTournament(id: string, me: Me | null): Promise<Tournam
     checkinClosesAt: t.checkin_closes_at?.toISOString() ?? null,
     stages,
     entries: entryViews,
+    placements,
     me: mine,
   };
+}
+
+// A finished tournament's final places, from its stages' rows.
+function finalPlaces(
+  stages: readonly StageRow[],
+  matches: readonly MatchRow[],
+  removed: ReadonlySet<string>,
+): Placement[] {
+  return tournamentPlacements(
+    stages.flatMap((s) =>
+      s.seeds
+        ? [
+            {
+              seeds: s.seeds,
+              placements: stagePlacements(
+                s.format,
+                s.settings,
+                s.seeds,
+                matches.filter((m) => m.stage_id === s.id).map(toStageMatch),
+                removed,
+              ),
+            },
+          ]
+        : [],
+    ),
+  );
+}
+
+// A player's tournaments, newest first, with their final place in the
+// finished ones. Drafts, and tournaments they left before the start, don't
+// count.
+export async function playerHistory(playerId: string): Promise<TournamentHistoryRow[]> {
+  const db = sql();
+  const ts = await db<(TournamentRow & { finished_at: Date | null; players: number })[]>`
+    select t.*, (select count(*)::int from tournament_entries x
+                  where x.tournament_id = t.id and x.status in ('registered', 'removed')) as players
+    from tournaments t join tournament_entries e on e.tournament_id = t.id
+    where e.player_id = ${playerId} and e.status in ('registered', 'removed')
+      and t.status in ('active', 'finished')
+    order by coalesce(t.finished_at, t.starts_at, t.created_at) desc
+    limit 50`;
+  const out: TournamentHistoryRow[] = [];
+  for (const t of ts) {
+    let place: Placement | undefined;
+    let label: string | null = null;
+    if (t.status === 'finished') {
+      const stages = await db<StageRow[]>`select * from tournament_stages where tournament_id = ${t.id}
+                                           order by stage_no`;
+      const matches = await db<MatchRow[]>`
+        select m.* from tournament_matches m join tournament_stages s on s.id = m.stage_id
+        where s.tournament_id = ${t.id}`;
+      const removed = await db<{ player_id: string }[]>`
+        select player_id from tournament_entries where tournament_id = ${t.id} and status = 'removed'`;
+      const places = finalPlaces(stages, matches, new Set(removed.map((r) => r.player_id)));
+      place = places.find((p) => p.player === playerId);
+      label = place ? (placeLabels(places).get(playerId) ?? null) : null;
+    }
+    out.push({
+      slug: t.slug,
+      title: t.title,
+      status: t.status,
+      finishedAt: t.finished_at?.toISOString() ?? null,
+      place: place?.place ?? null,
+      label,
+      players: t.players,
+    });
+  }
+  return out;
 }

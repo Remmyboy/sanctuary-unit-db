@@ -17,7 +17,15 @@ import {
 } from './elimination';
 import { roundRobinSchedule, roundRobinStandings, splitIntoGroups } from './round-robin';
 import { defaultSwissRounds, pairSwissRound, swissStandings, type SwissMatch } from './swiss';
-import type { EliminationBracket, MatchResult, Pairing, PlayerId, Results } from './types';
+import type {
+  EliminationBracket,
+  MatchResult,
+  Pairing,
+  Placement,
+  PlayerId,
+  Results,
+  StandingRow,
+} from './types';
 
 export type StageFormat = 'single' | 'double' | 'round_robin' | 'swiss';
 
@@ -290,23 +298,17 @@ export function syncStage(
   }
 }
 
-// The stage's final order, as one table per group (elimination and Swiss
-// have one group). Elimination tables come from final places; until the
-// stage is complete they're empty.
-export function stageTables(
+// Live standings for a round-robin stage (one table per group) or a Swiss
+// stage (one table). Elimination stages have none: their bracket is the view.
+export function stageStandings(
   format: StageFormat,
   settings: StageSettings,
   seeds: readonly PlayerId[],
   rows: readonly StageMatch[],
   withdrawn: ReadonlySet<PlayerId> = new Set(),
-): PlayerId[][] {
-  if (format === 'single' || format === 'double') {
-    const stored = new Map(rows.map((m) => [m.key, m]));
-    const { resolved } = syncElimination(format, settings, seeds, stored, withdrawn);
-    const bracket = buildBracket(format, seeds.length, settings);
-    return [eliminationPlacements(bracket, resolved, seeds).map((p) => p.player)];
-  }
-  if (format === 'swiss') return [swissStandings(seeds, swissHistory(rows)).map((r) => r.player)];
+): StandingRow[][] {
+  if (format === 'swiss') return [swissStandings(seeds, swissHistory(rows))];
+  if (format !== 'round_robin') return [];
   const groups = splitIntoGroups(seeds, settings.groups ?? 1);
   return groups.map((players, g) => {
     const groupRows = rows.filter((m) => m.group === g + 1);
@@ -318,8 +320,49 @@ export function stageTables(
           : [],
       ),
     );
-    return roundRobinStandings(players, pairings, results, withdrawn).map((r) => r.player);
+    return roundRobinStandings(players, pairings, results, withdrawn);
   });
+}
+
+// The stage's final order, as one table per group (elimination and Swiss
+// have one group). Elimination tables come from final places; until the
+// stage is complete they're empty.
+export function stageTables(
+  format: StageFormat,
+  settings: StageSettings,
+  seeds: readonly PlayerId[],
+  rows: readonly StageMatch[],
+  withdrawn: ReadonlySet<PlayerId> = new Set(),
+): PlayerId[][] {
+  if (format === 'single' || format === 'double') {
+    return [stagePlacements(format, settings, seeds, rows, withdrawn).map((p) => p.player)];
+  }
+  return stageStandings(format, settings, seeds, rows, withdrawn).map((t) => t.map((r) => r.player));
+}
+
+// Places within a stage. Elimination: shared by players knocked out at the
+// same point, and only once the bracket is complete. Groups: players with the
+// same rank in different groups share a place (both group winners are 1st).
+export function stagePlacements(
+  format: StageFormat,
+  settings: StageSettings,
+  seeds: readonly PlayerId[],
+  rows: readonly StageMatch[],
+  withdrawn: ReadonlySet<PlayerId> = new Set(),
+): Placement[] {
+  if (format === 'single' || format === 'double') {
+    const stored = new Map(rows.map((m) => [m.key, m]));
+    const { resolved } = syncElimination(format, settings, seeds, stored, withdrawn);
+    return eliminationPlacements(buildBracket(format, seeds.length, settings), resolved, seeds);
+  }
+  const tables = stageStandings(format, settings, seeds, rows, withdrawn);
+  const out: Placement[] = [];
+  const longest = Math.max(0, ...tables.map((t) => t.length));
+  for (let rank = 0; rank < longest; rank++) {
+    const place = out.length + 1;
+    for (const t of tables) if (t[rank]) out.push({ player: t[rank].player, place });
+  }
+  return out;
 }
 
 export interface RoundSlot {

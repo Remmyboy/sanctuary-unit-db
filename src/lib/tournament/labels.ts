@@ -75,3 +75,44 @@ export const formatWhen = (iso: string | null): string =>
 
 export const formatBytes = (n: number): string =>
   n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+
+// A time as someone in `timeZone` sees it ("Sat 14 Dec, 20:00").
+export const formatIn = (iso: string, timeZone: string): string => {
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      timeZone,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return formatWhen(iso);
+  }
+};
+
+// "in 3h 20m", "in 2d 4h", "5h ago".
+export function fromNow(iso: string, now = Date.now()): string {
+  const ms = new Date(iso).getTime() - now;
+  const mins = Math.round(Math.abs(ms) / 60_000);
+  const d = Math.floor(mins / 1440);
+  const h = Math.floor((mins % 1440) / 60);
+  const m = mins % 60;
+  const span = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+  return ms >= 0 ? `in ${span}` : `${span} ago`;
+}
+
+export const MATCH_STATE_LABEL: Record<string, string> = {
+  pending: 'Waiting on an earlier match',
+  ready: 'To be played',
+  reported: 'Result reported',
+  disputed: 'Disputed',
+  final: 'Final',
+  bye: 'Bye',
+  void: 'Not played',
+  skipped: 'Not needed',
+  forfeit: 'Forfeit',
+};
+
+export const isPast = (iso: string): boolean => new Date(iso).getTime() < Date.now();

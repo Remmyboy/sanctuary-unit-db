@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { DECIDED_STATES, stageProblem, stageRounds, stageTables, syncStage, type StageMatch } from './stage';
+import {
+  DECIDED_STATES,
+  stagePlacements,
+  stageProblem,
+  stageRounds,
+  stageStandings,
+  stageTables,
+  syncStage,
+  type StageMatch,
+} from './stage';
 import type { PlayerId } from './types';
 
 const players = (n: number): PlayerId[] => Array.from({ length: n }, (_, i) => `p${i + 1}`);
@@ -180,5 +189,41 @@ describe('stageProblem', () => {
     expect(stageProblem('round_robin', { groups: 4 }, 7)).toBeTruthy();
     expect(stageProblem('swiss', { swissRounds: 4 }, 4)).toBeTruthy();
     expect(stageProblem('double', {}, 16)).toBeNull();
+  });
+});
+
+describe('stagePlacements', () => {
+  it('shares places between groups by rank', () => {
+    const seeds = players(6);
+    const rows = runStage('round_robin', { groups: 2 }, seeds);
+    // Groups (snake): p1 p4 p5 | p2 p3 p6; the better seed always wins.
+    expect(stagePlacements('round_robin', { groups: 2 }, seeds, rows)).toEqual([
+      { player: 'p1', place: 1 },
+      { player: 'p2', place: 1 },
+      { player: 'p4', place: 3 },
+      { player: 'p3', place: 3 },
+      { player: 'p5', place: 5 },
+      { player: 'p6', place: 5 },
+    ]);
+  });
+
+  it('gives elimination places only once the bracket is complete', () => {
+    const seeds = players(4);
+    const first = syncStage('single', {}, seeds, []).rows;
+    expect(stagePlacements('single', {}, seeds, first)).toEqual([]);
+    const done = runStage('single', {}, seeds);
+    expect(stagePlacements('single', {}, seeds, done).map((p) => p.place)).toEqual([1, 2, 3, 3]);
+  });
+});
+
+describe('stageStandings', () => {
+  it('has live tables for groups and Swiss, none for brackets', () => {
+    const seeds = players(4);
+    const rows = finishOpen(syncStage('round_robin', {}, seeds, []).rows);
+    const [table] = stageStandings('round_robin', {}, seeds, rows);
+    expect(table.map((r) => r.played)).toEqual([3, 3, 3, 3]); // every match opens at once
+    expect(table.map((r) => r.wins)).toEqual([3, 2, 1, 0]);
+    expect(stageStandings('swiss', {}, seeds, syncStage('swiss', {}, seeds, []).rows)).toHaveLength(1);
+    expect(stageStandings('single', {}, seeds, [])).toEqual([]);
   });
 });
