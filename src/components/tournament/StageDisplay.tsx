@@ -85,7 +85,13 @@ function MatchCell({ slug, m, meId }: { slug: string; m: MatchView; meId: string
         <span className="t-cell-name">{p?.name ?? (m.state === 'pending' ? 'TBD' : '—')}</span>
         <span className="t-cell-score">
           {m.state === 'final'
-            ? games
+            ? m.aGames + m.bGames > 0
+              ? games
+              : m.winnerId === null
+                ? 'DQ'
+                : won
+                  ? 'W/O'
+                  : ''
             : m.state === 'forfeit' && won
               ? 'W'
               : m.state === 'bye' && won

@@ -13,6 +13,8 @@ import {
   STATUS_LABEL,
   formatWhen,
   fromLocalInput,
+  fromNow,
+  isPast,
   roundLabel,
   toLocalInput,
 } from '../lib/tournament/labels';
@@ -26,6 +28,7 @@ import {
   tournamentDelete,
   tournamentGet,
   tournamentImageUpload,
+  tournamentQueue,
   tournamentMove,
   tournamentRemovePlayer,
   tournamentSetBanner,
@@ -37,7 +40,8 @@ import {
 } from '../server/tournament-fns';
 import type { DirectorMove } from '../server/tournaments';
 import type { LibraryMap } from '../server/tournament-uploads';
-import type { Json, RoundView, StageView, TournamentView } from '../lib/tournament/views';
+import { DirectorActions } from '../components/tournament/DirectorPanel';
+import type { AttentionView, Json, RoundView, StageView, TournamentView } from '../lib/tournament/views';
 
 export const Route = createFileRoute('/tournaments_/$slug_/manage')({
   ssr: false,
@@ -102,6 +106,7 @@ function ManagePage() {
         ← Public page
       </Link>
       <StatusBar t={t} reload={reload} />
+      {t.status === 'active' && <AttentionSection t={t} reload={reload} />}
       <DetailsSection t={t} reload={reload} />
       <StagesSection t={t} reload={reload} />
       <PlayersSection t={t} reload={reload} />
@@ -279,6 +284,80 @@ const NEXT_HINT: Record<TournamentView['status'], string> = {
   finished: 'All done. You can still correct results.',
   cancelled: 'This tournament was cancelled.',
 };
+
+// ---- matches that need the director ---------------------------------------------
+
+const REASON_LABEL: Record<AttentionView['reason'], string> = {
+  disputed: 'Disputed',
+  overdue: 'Overdue',
+  unscheduled: 'No time agreed',
+};
+
+function AttentionSection({ t, reload }: { t: TournamentView; reload: () => Promise<void> }) {
+  const [queue, setQueue] = useState<AttentionView[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(
+    () =>
+      tournamentQueue({ data: { id: t.id } })
+        .then(setQueue)
+        .catch((e) => setError(errorText(e))),
+    [t.id],
+  );
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const after = async () => {
+    await Promise.all([load(), reload()]);
+  };
+
+  return (
+    <section className="t-section">
+      <h2>Needs attention {queue && queue.length > 0 && <span className="dim">{queue.length}</span>}</h2>
+      {error && <p className="t-error">{error}</p>}
+      {queue?.length === 0 && (
+        <p className="hint">
+          Nothing right now. Disputes, overdue matches and matches with no time agreed 48 hours before their
+          deadline show up here.
+        </p>
+      )}
+      <ul className="t-queue">
+        {queue?.map((q) => (
+          <li key={q.matchId} className="t-queue-row">
+            <div className="t-queue-head">
+              <span className={`t-reason t-reason-${q.reason}`}>{REASON_LABEL[q.reason]}</span>
+              <Link
+                to="/tournaments/$slug/match/$matchId"
+                params={{ slug: t.slug, matchId: q.matchId }}
+                className="linkish"
+              >
+                {q.a?.name} vs {q.b?.name}
+              </Link>
+              <span className="dim">{q.label}</span>
+              {q.deadline && (
+                <span className={isPast(q.deadline) ? 't-overdue' : 'dim'}>
+                  {q.extended ? 'Extended deadline' : 'Deadline'} {formatWhen(q.deadline)} (
+                  {fromNow(q.deadline)})
+                </span>
+              )}
+              {q.reason === 'disputed' && <span className="dim">The reason is in the match thread.</span>}
+            </div>
+            <DirectorActions
+              matchId={q.matchId}
+              a={q.a}
+              b={q.b}
+              played={q.state !== 'ready'}
+              canDecide
+              canExtend
+              deadline={q.deadline}
+              extended={q.extended}
+              after={after}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 // ---- details -----------------------------------------------------------------
 

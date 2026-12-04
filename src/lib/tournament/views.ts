@@ -157,6 +157,7 @@ export interface MatchPageView {
   autoConfirmAt: string | null;
   decidedBy: 'players' | 'auto' | 'director' | null;
   finalAt: string | null;
+  extended: boolean; // the director moved this match's deadline
   // The thread and scheduling: the two players and the director only.
   proposals: ProposalView[];
   messages: MessageView[];
@@ -169,6 +170,8 @@ export interface MatchPageView {
     canSchedule: boolean;
     canTalk: boolean;
     canUploadReplays: boolean;
+    canDecide: boolean; // director: walkover, double DQ, override, replay
+    canExtend: boolean; // director: move the deadline
   };
 }
 
@@ -194,4 +197,48 @@ export interface TournamentHistoryRow {
   place: number | null;
   label: string | null;
   players: number;
+}
+
+// ---- director tools --------------------------------------------------------------
+
+// What the director can decide about a match: a played result, a win to one
+// player without a game (walkover), both players out (double
+// disqualification), or the result cleared so the match is played again.
+export type DirectorDecision =
+  | { kind: 'series'; games: { winner: 'a' | 'b'; aFaction: string | null; bFaction: string | null }[] }
+  | { kind: 'walkover'; winner: 'a' | 'b' }
+  | { kind: 'double-dq' }
+  | { kind: 'replay' };
+
+// A match a decision would undo, as it stands now.
+export interface UndoneMatchView {
+  matchId: string;
+  label: string; // e.g. "Upper bracket · Semifinal"
+  a: PlayerRef | null;
+  b: PlayerRef | null;
+  state: MatchState;
+  aGames: number;
+  bGames: number;
+  winnerId: string | null;
+}
+
+// What a decision will do, worked out by applying it and rolling back.
+export interface DecisionPreview {
+  undone: UndoneMatchView[];
+  warnings: string[];
+}
+
+// An open match the director should look at.
+export interface AttentionView {
+  matchId: string;
+  label: string;
+  a: PlayerRef | null;
+  b: PlayerRef | null;
+  state: MatchState;
+  deadline: string | null;
+  extended: boolean;
+  scheduledAt: string | null;
+  // disputed: the players disagree; overdue: past the deadline;
+  // unscheduled: no agreed time or open offer, and under 48 hours to go.
+  reason: 'disputed' | 'overdue' | 'unscheduled';
 }

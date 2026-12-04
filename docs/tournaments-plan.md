@@ -108,6 +108,10 @@ needs exactly 3 maps.
 
 - **Overdue dashboard**: the director decides each overdue match: a win to
   either player, a double disqualification, or extending the deadline.
+  Built as a "Needs attention" queue on the manage page: disputes, overdue
+  matches, and matches with no agreed time or offer 48 hours before their
+  deadline. An extension is per match (`tournament_matches.extended_to`).
+  A played match can also be sent back to be played again.
 - **Overrides**: changing a result resets the later matches that depended on
   it and reverses their rating changes. The director sees the list of what
   will be undone before confirming. In round robin and Swiss, the director
@@ -146,7 +150,7 @@ One branch. Everything stays hidden behind the host flag until it's complete.
 4. ✅ **Host UI**: create and edit, page editor, map library, seeding.
 5. ✅ **Player-facing pages**: public page, bracket and standings, match pages
    with scheduling and the thread, reporting with replays, profile history.
-6. **Director tools**: overdue dashboard, cascading overrides, removals and
+6. ✅ **Director tools**: overdue dashboard, cascading overrides, removals and
    moderation.
 
 ## Probe results

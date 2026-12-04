@@ -176,6 +176,7 @@ create table tournament_matches (
   reported_at  timestamptz,
   final_at     timestamptz,
   scheduled_at timestamptz,      -- the agreed time, UTC
+  extended_to  timestamptz,      -- the director's extension; null = the round's deadline
   updated_at   timestamptz not null default now(),
   unique (stage_id, key)
 );

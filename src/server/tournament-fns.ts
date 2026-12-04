@@ -60,6 +60,7 @@ import {
   withdrawProposal,
   type GameReport,
 } from './tournament-matches';
+import { attentionQueue, decideMatch, extendDeadline, previewDecision } from './tournament-director';
 import { isBestOf } from '../lib/tournament/lifecycle';
 import { FACTIONS } from '../lib/mm';
 import { STAGE_FORMATS, type StageFormat, type StageSettings } from '../lib/tournament/stage';
@@ -71,6 +72,9 @@ import type {
   TournamentHistoryRow,
   TournamentSummary,
   TournamentView,
+  AttentionView,
+  DecisionPreview,
+  DirectorDecision,
 } from '../lib/tournament/views';
 
 // ---- input helpers ------------------------------------------------------------
@@ -504,19 +508,21 @@ const faction = (v: unknown): string | null => {
   return v;
 };
 
+const seriesGames = (v: unknown): GameReport[] => {
+  if (!Array.isArray(v) || v.length < 1 || v.length > 9)
+    throw new Error('Report between one and nine games.');
+  return v.map((g): GameReport => {
+    const x = obj(g);
+    if (x.winner !== 'a' && x.winner !== 'b') throw new Error('Every game needs a winner.');
+    return { winner: x.winner, aFaction: faction(x.aFaction), bFaction: faction(x.bFaction) };
+  });
+};
+
 export const tournamentReport = createServerFn({ method: 'POST' })
-  .validator((data: unknown): { matchId: string; games: GameReport[] } => {
-    const d = obj(data);
-    if (!Array.isArray(d.games) || d.games.length < 1 || d.games.length > 9) {
-      throw new Error('Report between one and nine games.');
-    }
-    const games = d.games.map((g): GameReport => {
-      const x = obj(g);
-      if (x.winner !== 'a' && x.winner !== 'b') throw new Error('Every game needs a winner.');
-      return { winner: x.winner, aFaction: faction(x.aFaction), bFaction: faction(x.bFaction) };
-    });
-    return { ...matchInput(data), games };
-  })
+  .validator((data: unknown): { matchId: string; games: GameReport[] } => ({
+    ...matchInput(data),
+    games: seriesGames(obj(data).games),
+  }))
   .handler(async ({ data }): Promise<void> => {
     await cleanUp(await reportSeries(await requirePlayer(), data.matchId, data.games));
   });
@@ -630,4 +636,53 @@ export const tournamentHistory = createServerFn({ method: 'POST' })
   .handler(async ({ data }): Promise<TournamentHistoryRow[]> => {
     const [p] = await sql()<{ id: string }[]>`select id from players where steam_id = ${data.steamId}`;
     return p ? playerHistory(p.id) : [];
+  });
+
+// ---- director tools ---------------------------------------------------------------
+
+const decisionInput = (data: unknown): { matchId: string; decision: DirectorDecision } => {
+  const d = obj(obj(data).decision);
+  const side = (v: unknown): 'a' | 'b' => {
+    if (v !== 'a' && v !== 'b') throw new Error('Pick the winner.');
+    return v;
+  };
+  const decision: DirectorDecision =
+    d.kind === 'series'
+      ? { kind: 'series', games: seriesGames(d.games) }
+      : d.kind === 'walkover'
+        ? { kind: 'walkover', winner: side(d.winner) }
+        : d.kind === 'double-dq'
+          ? { kind: 'double-dq' }
+          : d.kind === 'replay'
+            ? { kind: 'replay' }
+            : (() => {
+                throw new Error('Unknown decision.');
+              })();
+  return { ...matchInput(data), decision };
+};
+
+// Open matches the director should look at: disputes, overdue, unscheduled.
+export const tournamentQueue = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { id: string } => ({ id: uuid(obj(data).id) }))
+  .handler(async ({ data }): Promise<AttentionView[]> => attentionQueue(await requirePlayer(), data.id));
+
+export const tournamentPreviewDecision = createServerFn({ method: 'POST' })
+  .validator(decisionInput)
+  .handler(async ({ data }): Promise<DecisionPreview> =>
+    previewDecision(await requirePlayer(), data.matchId, data.decision),
+  );
+
+export const tournamentDecide = createServerFn({ method: 'POST' })
+  .validator(decisionInput)
+  .handler(async ({ data }): Promise<void> => {
+    await cleanUp(await decideMatch(await requirePlayer(), data.matchId, data.decision));
+  });
+
+export const tournamentExtend = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { matchId: string; until: Date | null } => ({
+    ...matchInput(data),
+    until: optionalDate(obj(data).until, 'Deadline'),
+  }))
+  .handler(async ({ data }): Promise<void> => {
+    await extendDeadline(await requirePlayer(), data.matchId, data.until);
   });

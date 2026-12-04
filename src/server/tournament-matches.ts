@@ -490,7 +490,7 @@ export async function loadMatch(me: Me | null, matchId: string): Promise<MatchPa
       aGames: m.a_games,
       bGames: m.b_games,
       scheduledAt: m.scheduled_at?.toISOString() ?? null,
-      deadline: round?.deadline?.toISOString() ?? null,
+      deadline: (m.extended_to ?? round?.deadline)?.toISOString() ?? null,
     },
     roundsInSide: rounds ?? m.round,
     bestOf: round?.best_of ?? m.settings.bestOf ?? 1,
@@ -506,6 +506,7 @@ export async function loadMatch(me: Me | null, matchId: string): Promise<MatchPa
         : null,
     decidedBy: m.decided_by,
     finalAt: m.final_at?.toISOString() ?? null,
+    extended: m.extended_to !== null,
     proposals: proposals.map((p) => ({
       id: p.id,
       proposerId: p.proposer_id,
@@ -527,6 +528,13 @@ export async function loadMatch(me: Me | null, matchId: string): Promise<MatchPa
       canSchedule: running && m.state === 'ready' && side !== null,
       canTalk: insider && m.status !== 'cancelled',
       canUploadReplays: insider && games.length > 0,
+      canDecide:
+        director &&
+        (running || m.status === 'finished') &&
+        [...OPEN, 'final'].includes(m.state) &&
+        m.player_a !== null &&
+        m.player_b !== null,
+      canExtend: director && running && open,
     },
   };
 }
@@ -543,7 +551,7 @@ export async function myMatches(me: Me): Promise<MyMatchView[]> {
       open_offer_from: string | null;
     })[]
   >`
-    select m.*, t.slug, t.title, r.deadline,
+    select m.*, t.slug, t.title, coalesce(m.extended_to, r.deadline) as deadline,
            (select p.proposer_id from tournament_proposals p
              where p.match_id = m.id and p.status = 'open' limit 1) as open_offer_from
     from tournament_matches m
@@ -551,7 +559,7 @@ export async function myMatches(me: Me): Promise<MyMatchView[]> {
     left join tournament_rounds r on r.stage_id = m.stage_id and r.side = m.side and r.round = m.round
     where t.status = 'active' and m.state in ('ready', 'reported', 'disputed')
       and (m.player_a = ${me.playerId} or m.player_b = ${me.playerId})
-    order by r.deadline nulls last, m.updated_at`;
+    order by coalesce(m.extended_to, r.deadline) nulls last, m.updated_at`;
   const opponentIds = rows.map((m) => (m.player_a === me.playerId ? m.player_b : m.player_a)).filter(Boolean);
   const opponents = new Map<string, PlayerRef>();
   if (opponentIds.length) {

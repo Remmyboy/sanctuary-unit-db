@@ -33,6 +33,7 @@ import {
   tournamentReport,
   tournamentWithdrawTimes,
 } from '../server/tournament-fns';
+import { DirectorActions, decideWithPreview } from '../components/tournament/DirectorPanel';
 import type { Me } from '../lib/ladder-types';
 import type { MatchPageView, MatchPlayerView } from '../lib/tournament/views';
 
@@ -113,7 +114,7 @@ function MatchPage() {
           <div className="t-score">
             {m.state === 'final' ? (
               <strong>
-                {m.aGames}–{m.bGames}
+                {m.aGames + m.bGames > 0 ? `${m.aGames}–${m.bGames}` : m.winnerId ? 'W/O' : 'DQ'}
               </strong>
             ) : (
               <span className="dim">vs</span>
@@ -167,6 +168,26 @@ function MatchPage() {
       </section>
 
       <ResultSection page={page} reload={reload} nameOf={nameOf} />
+      {(page.me.canDecide || page.me.canExtend) && (
+        <section className="t-section">
+          <h2>Director</h2>
+          <p className="hint">
+            Decide the match without a game, or give the players more time. To set a played result, use “Enter
+            {m.state === 'final' ? ' a different' : ' the'} result” above.
+          </p>
+          <DirectorActions
+            matchId={m.id}
+            a={m.a}
+            b={m.b}
+            played={m.state !== 'ready'}
+            canDecide={page.me.canDecide}
+            canExtend={page.me.canExtend}
+            deadline={m.deadline}
+            extended={page.extended}
+            after={reload}
+          />
+        </section>
+      )}
       {(page.me.canSchedule || (page.proposals.length > 0 && m.state === 'ready')) && (
         <ScheduleSection page={page} reload={reload} />
       )}
@@ -241,12 +262,20 @@ function ResultSection({
             </p>
           )}
           <GamesTable page={page} reload={reload} nameOf={nameOf} />
-          {m.state === 'final' && page.decidedBy !== 'players' && (
+          {m.state === 'final' && page.decidedBy !== 'players' && page.decidedBy !== null && (
             <p className="hint">
               {page.decidedBy === 'auto' ? 'Confirmed automatically after 24 hours.' : 'Set by the director.'}
             </p>
           )}
         </>
+      )}
+      {m.state === 'final' && page.games.length === 0 && (
+        <p>
+          {m.winnerId
+            ? `${nameOf(m.winnerId)} wins by walkover.`
+            : 'Both players were disqualified; nobody goes through.'}{' '}
+          <span className="dim">Set by the director.</span>
+        </p>
       )}
       {(page.me.canConfirm || page.me.canDispute) && (
         <div className="t-actions">
@@ -277,7 +306,7 @@ function ResultSection({
           )}
         </div>
       )}
-      {page.me.canReport &&
+      {(page.me.canReport || (page.me.canDecide && m.state === 'final')) &&
         !editing &&
         (m.state === 'ready' ? (
           <button type="button" className="btn primary" onClick={() => setEditing(true)}>
@@ -479,7 +508,8 @@ function ReportForm({
   const submit = async () => {
     const missing = games.filter((g) => !g.replay).length;
     const hadReplays = page.games.filter((g) => g.replay?.status === 'ready').length;
-    if (missing > 0 && hadReplays === 0) {
+    // Players are nudged for replays; a director entering a result usually has none.
+    if (missing > 0 && hadReplays === 0 && page.me.side) {
       const ok = window.confirm(
         missing === games.length
           ? 'No replays attached. Replays help settle disputes and let others watch. Report without them? (You can add them later.)'
@@ -491,16 +521,17 @@ function ReportForm({
     setError(null);
     try {
       setStatus('Reporting…');
-      await tournamentReport({
-        data: {
-          matchId: m.id,
-          games: games.map((g) => ({
-            winner: g.winner,
-            aFaction: g.aFaction || null,
-            bFaction: g.bFaction || null,
-          })),
-        },
-      });
+      const series = games.map((g) => ({
+        winner: g.winner as 'a' | 'b',
+        aFaction: g.aFaction || null,
+        bFaction: g.bFaction || null,
+      }));
+      if (m.state === 'final') {
+        // A director's override: previewed, since it can undo later matches.
+        if (!(await decideWithPreview(m.id, { kind: 'series', games: series }, m.a, m.b))) return;
+      } else {
+        await tournamentReport({ data: { matchId: m.id, games: series } });
+      }
       for (const [i, g] of games.entries()) {
         if (!g.replay) continue;
         await uploadReplay(m.id, i + 1, g.replay, (p) =>

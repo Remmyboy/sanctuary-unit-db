@@ -99,6 +99,7 @@ export interface MatchRow {
   reported_at: Date | null;
   final_at: Date | null;
   scheduled_at: Date | null;
+  extended_to: Date | null;
 }
 
 interface EntryRow {
@@ -252,7 +253,7 @@ export async function catchUpClock(id: string): Promise<void> {
 // Reverses and clears everything a match row held for players who are no
 // longer in it: rated games, the report, proposals and the agreed time.
 // Returns the replay objects to delete once the transaction commits.
-async function clearMatch(tx: Tx, matchId: string): Promise<string[]> {
+export async function clearMatch(tx: Tx, matchId: string): Promise<string[]> {
   const games = await tx<{ game_no: number; replay_key: string | null }[]>`
     select game_no, replay_key from tournament_games where match_id = ${matchId}`;
   for (const g of games) await tx`select revert_tournament_game(${matchId}, ${g.game_no})`;
@@ -260,7 +261,8 @@ async function clearMatch(tx: Tx, matchId: string): Promise<string[]> {
   await tx`delete from tournament_proposals where match_id = ${matchId}`;
   await tx`
     update tournament_matches set winner_id = null, a_games = 0, b_games = 0, decided_by = null,
-      reported_by = null, reported_at = null, final_at = null, scheduled_at = null, updated_at = now()
+      reported_by = null, reported_at = null, final_at = null, scheduled_at = null, extended_to = null,
+      updated_at = now()
     where id = ${matchId}`;
   return games.flatMap((g) => (g.replay_key ? [g.replay_key] : []));
 }
@@ -990,7 +992,7 @@ export async function loadTournament(id: string, me: Me | null): Promise<Tournam
       aGames: m.a_games,
       bGames: m.b_games,
       scheduledAt: m.scheduled_at?.toISOString() ?? null,
-      deadline: deadlineOf(m.side, m.round),
+      deadline: m.extended_to?.toISOString() ?? deadlineOf(m.side, m.round),
     }));
     return {
       id: s.id,

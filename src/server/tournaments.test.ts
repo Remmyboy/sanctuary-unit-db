@@ -16,6 +16,7 @@ let pg: PGlite;
 let server: PGLiteSocketServer;
 let t: typeof import('./tournaments');
 let tm: typeof import('./tournament-matches');
+let td: typeof import('./tournament-director');
 let db: typeof import('./db');
 
 beforeAll(async () => {
@@ -32,6 +33,7 @@ beforeAll(async () => {
   db = await import('./db');
   t = await import('./tournaments');
   tm = await import('./tournament-matches');
+  td = await import('./tournament-director');
 }, 60_000);
 
 afterAll(async () => {
@@ -516,5 +518,147 @@ describe('results', () => {
     expect(view.placements.map((p) => p.label)).toEqual(['1st', '2nd', '3rd–4th', '3rd–4th']);
     const history = await t.playerHistory(ps[0].playerId);
     expect(history[0]).toMatchObject({ title: 'Places Cup', status: 'finished', label: '1st', players: 4 });
+  }, 60_000);
+});
+
+describe('director tools', () => {
+  const one = (winner: 'a' | 'b') => [{ winner, aFaction: null, bFaction: null }];
+  const matchState = async (id: string) =>
+    (
+      await pg.query<{
+        state: string;
+        winner_id: string | null;
+        player_a: string | null;
+        player_b: string | null;
+      }>(`select state, winner_id, player_a, player_b from tournament_matches where id = $1`, [id])
+    ).rows[0];
+
+  it('previews an override, then applies it and undoes the later match', async () => {
+    const { host, id, ps, semi, a, b } = await runningBracket('Override Cup');
+    const stranger = await player();
+    await tm.reportSeries(host, semi.id, one('a'));
+    let view = (await t.loadTournament(id, host))!;
+    const other = view.stages[0].matches.find((m) => m.key === 'W1-2')!;
+    await tm.reportSeries(host, other.id, one('a'));
+    view = (await t.loadTournament(id, host))!;
+    const final = view.stages[0].matches.find((m) => m.key === 'W2-1')!;
+    const c = ps.find((p) => p.playerId === final.b!.id)!;
+    await tm.reportSeries(host, final.id, one('a'));
+    expect(view.status).toBe('active');
+    expect((await t.loadTournament(id, host))!.status).toBe('finished');
+    const ratingA = (await tournamentRating(a.playerId))!;
+    expect(ratingA.games_played).toBe(2);
+
+    await expect(td.previewDecision(stranger, semi.id, { kind: 'walkover', winner: 'b' })).rejects.toThrow(
+      /director/,
+    );
+    const preview = await td.previewDecision(host, semi.id, { kind: 'walkover', winner: 'b' });
+    expect(preview.undone.map((u) => [u.matchId, u.state, u.winnerId])).toEqual([
+      [final.id, 'final', a.playerId],
+    ]);
+    expect(preview.warnings.join(' ')).toMatch(/finished/);
+    // The preview kept nothing.
+    expect((await matchState(semi.id)).winner_id).toBe(a.playerId);
+    expect((await tournamentRating(a.playerId))!.games_played).toBe(2);
+
+    await td.decideMatch(host, semi.id, { kind: 'walkover', winner: 'b' });
+    const semiNow = await matchState(semi.id);
+    expect([semiNow.state, semiNow.winner_id]).toEqual(['final', b.playerId]);
+    const finalNow = await matchState(final.id);
+    expect([finalNow.state, finalNow.player_a, finalNow.player_b]).toEqual(['ready', b.playerId, c.playerId]);
+    // Both of a's rated games are reversed; the walkover rates nothing.
+    expect((await tournamentRating(a.playerId))!.games_played).toBe(0);
+    expect(await tournamentRating(b.playerId)).toEqual({ rating: expect.any(Number), games_played: 0 });
+    expect((await t.loadTournament(id, host))!.status).toBe('active');
+  }, 60_000);
+
+  it('overrides with a played result, sends a match back, and disqualifies both', async () => {
+    const { host, id, semi, a, b } = await runningBracket('Override Two', 3);
+    await tm.reportSeries(a, semi.id, [
+      { winner: 'a', aFaction: null, bFaction: null },
+      { winner: 'a', aFaction: null, bFaction: null },
+    ]);
+    await tm.confirmReport(b, semi.id);
+    expect((await tournamentRating(a.playerId))!.games_played).toBe(2);
+
+    await expect(
+      td.decideMatch(host, semi.id, {
+        kind: 'series',
+        games: [{ winner: 'b', aFaction: null, bFaction: null }],
+      }),
+    ).rejects.toThrow(/2 game wins/);
+    await td.decideMatch(host, semi.id, {
+      kind: 'series',
+      games: [
+        { winner: 'b', aFaction: null, bFaction: null },
+        { winner: 'a', aFaction: null, bFaction: null },
+        { winner: 'b', aFaction: null, bFaction: null },
+      ],
+    });
+    expect((await matchState(semi.id)).winner_id).toBe(b.playerId);
+    expect((await tournamentRating(a.playerId))!.games_played).toBe(3);
+
+    await td.decideMatch(host, semi.id, { kind: 'replay' });
+    expect((await matchState(semi.id)).state).toBe('ready');
+    expect((await tournamentRating(a.playerId))!.games_played).toBe(0);
+    await expect(td.decideMatch(host, semi.id, { kind: 'replay' })).rejects.toThrow(/hasn’t been played/);
+
+    await td.decideMatch(host, semi.id, { kind: 'double-dq' });
+    const dq = await matchState(semi.id);
+    expect([dq.state, dq.winner_id]).toEqual(['final', null]);
+    // Nobody comes out of it: the other semi's winner gets a bye in the final.
+    let view = (await t.loadTournament(id, host))!;
+    const other = view.stages[0].matches.find((m) => m.key === 'W1-2')!;
+    await tm.reportSeries(host, other.id, [
+      { winner: 'a', aFaction: null, bFaction: null },
+      { winner: 'a', aFaction: null, bFaction: null },
+    ]);
+    view = (await t.loadTournament(id, host))!;
+    const final = view.stages[0].matches.find((m) => m.key === 'W2-1')!;
+    expect([final.state, final.winnerId]).toEqual(['bye', other.a!.id]);
+    expect(view.status).toBe('finished');
+  }, 60_000);
+
+  it('queues overdue, disputed and unscheduled matches, and extends deadlines', async () => {
+    const { host, id, semi, a, b } = await runningBracket('Queue Cup');
+    const view = (await t.loadTournament(id, host))!;
+    const other = view.stages[0].matches.find((m) => m.key === 'W1-2')!;
+    await expect(td.attentionQueue(a, id)).rejects.toThrow(/director/);
+    expect(await td.attentionQueue(host, id)).toEqual([]);
+
+    // Round 1 is due in a day: nobody has offered a time.
+    await pg.query(
+      `update tournament_rounds set deadline = now() + interval '1 day' where stage_id = $1 and round = 1`,
+      [view.stages[0].id],
+    );
+    let queue = await td.attentionQueue(host, id);
+    expect(queue.map((q) => q.reason)).toEqual(['unscheduled', 'unscheduled']);
+    await tm.proposeTimes(a, semi.id, [new Date(Date.now() + 3600_000)]);
+    queue = await td.attentionQueue(host, id);
+    expect(queue.map((q) => q.matchId)).toEqual([other.id]);
+
+    // Past the deadline; then a dispute on the other match.
+    await pg.query(
+      `update tournament_rounds set deadline = now() - interval '1 hour' where stage_id = $1 and round = 1`,
+      [view.stages[0].id],
+    );
+    await tm.reportSeries(a, semi.id, one('a'));
+    await tm.disputeReport(b, semi.id, 'no');
+    queue = await td.attentionQueue(host, id);
+    expect(queue.map((q) => [q.matchId, q.reason])).toEqual([
+      [semi.id, 'disputed'],
+      [other.id, 'overdue'],
+    ]);
+    expect(queue[0].label).toBe('Semi-finals');
+
+    await expect(td.extendDeadline(host, other.id, new Date(Date.now() - 1000))).rejects.toThrow(/future/);
+    await expect(td.extendDeadline(a, other.id, new Date(Date.now() + 5 * 86400_000))).rejects.toThrow(
+      /director/,
+    );
+    await td.extendDeadline(host, other.id, new Date(Date.now() + 5 * 86400_000));
+    queue = await td.attentionQueue(host, id);
+    expect(queue.map((q) => q.matchId)).toEqual([semi.id]);
+    const page = (await tm.loadMatch(host, other.id))!;
+    expect(new Date(page.match.deadline!).getTime()).toBeGreaterThan(Date.now() + 4 * 86400_000);
   }, 60_000);
 });
