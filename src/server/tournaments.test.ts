@@ -662,3 +662,32 @@ describe('director tools', () => {
     expect(new Date(page.match.deadline!).getTime()).toBeGreaterThan(Date.now() + 4 * 86400_000);
   }, 60_000);
 });
+
+describe('tournament replays', () => {
+  it('lists decided matches with replays, and nothing undecided', async () => {
+    const { host, semi, a, b } = await runningBracket('Replay Cup', 3);
+    const games = [
+      { winner: 'a' as const, aFaction: null, bFaction: null },
+      { winner: 'a' as const, aFaction: null, bFaction: null },
+    ];
+    await tm.reportSeries(a, semi.id, games);
+    await pg.query(
+      `update tournament_games set replay_key = 'k' || game_no, replay_status = 'ready', replay_name = 'g.sanreplay',
+         replay_bytes = 1000
+       where match_id = $1 and game_no = 2`,
+      [semi.id],
+    );
+    const mine = (rows: { matchId: string }[]) => rows.filter((r) => r.matchId === semi.id);
+    // Reported, not confirmed: not public yet.
+    expect(mine((await tm.tournamentReplays(0)).rows)).toEqual([]);
+    await tm.confirmReport(b, semi.id);
+    const [row] = mine((await tm.tournamentReplays(0)).rows);
+    expect(row.tournament.title).toBe('Replay Cup');
+    expect(row.label).toBe('Semi-finals');
+    expect([row.a.id, row.b.id]).toEqual([a.playerId, b.playerId]);
+    expect(row.games).toEqual([{ gameNo: 2, mapName: 'Map 2', fileName: 'g.sanreplay', sizeBytes: 1000 }]);
+    // The row says nothing about who won.
+    expect(JSON.stringify(row)).not.toMatch(/winner/i);
+    void host;
+  }, 60_000);
+});

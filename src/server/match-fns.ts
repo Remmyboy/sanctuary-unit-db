@@ -195,9 +195,14 @@ export const profileGet = createServerFn({ method: 'POST' })
     const ratingRows = await sql()<
       { mode: Mode; rating: number; games_played: number; wins: number; losses: number }[]
     >`select mode, rating, games_played, wins, losses from player_ratings where player_id = ${player.id}`;
+    // The tournament row isn't a queue: it gets its own chip, but still
+    // counts towards the overall rating.
     const ratings: Partial<Record<Mode, RatingSummary>> = {};
+    let tournament: RatingSummary | null = null;
     for (const r of ratingRows) {
-      ratings[r.mode] = { rating: r.rating, gamesPlayed: r.games_played, wins: r.wins, losses: r.losses };
+      const summary = { rating: r.rating, gamesPlayed: r.games_played, wins: r.wins, losses: r.losses };
+      if ((r.mode as string) === 'tournament') tournament = summary;
+      else ratings[r.mode] = summary;
     }
 
     const games = await sql()<
@@ -255,7 +260,8 @@ export const profileGet = createServerFn({ method: 'POST' })
       personaName: player.persona_name,
       avatarUrl: player.avatar_url,
       ratings,
-      overall: overallRating(ratings),
+      tournament,
+      overall: overallRating({ ...ratings, tournament: tournament ?? undefined }),
       history,
     };
   });

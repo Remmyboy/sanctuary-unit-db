@@ -150,6 +150,18 @@ function PlayerPage() {
             </div>
           );
         })}
+        {profile.tournament && profile.tournament.gamesPlayed > 0 && (
+          <div
+            className="rating-chip"
+            title="Tournament games: rated on their own, and part of the overall rating"
+          >
+            <div className="rk">Tournament</div>
+            <div className="lb-rating">{profile.tournament.rating}</div>
+            <div className="dim">
+              {profile.tournament.wins}W {profile.tournament.losses}L
+            </div>
+          </div>
+        )}
         <div className="rating-chip overall">
           <div className="rk">Overall</div>
           {profile.overall !== null ? (

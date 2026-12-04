@@ -162,7 +162,8 @@ export interface Profile {
   personaName: string;
   avatarUrl: string | null;
   ratings: Partial<Record<Mode, RatingSummary>>; // only modes with a row
-  overall: number | null; // games-weighted across played modes; null before any game
+  tournament: RatingSummary | null; // tournament games (not a queue); null before any
+  overall: number | null; // games-weighted across played modes and tournaments; null before any game
   history: ProfileMatch[]; // oldest first, all modes
 }
 

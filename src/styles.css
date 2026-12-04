@@ -8504,3 +8504,26 @@ a.t-cell:hover {
   flex-wrap: wrap;
   align-items: flex-end;
 }
+
+/* Tournament replays on /replays: a row per match, a download per game. */
+.t-replay-round {
+  font-size: 12px;
+  margin-top: 2px;
+}
+.t-replay-games {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.t-replay-games .replay-dl {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.2;
+}
+.t-replay-map {
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 0.7;
+}

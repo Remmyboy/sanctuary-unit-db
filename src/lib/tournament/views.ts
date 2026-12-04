@@ -242,3 +242,15 @@ export interface AttentionView {
   // unscheduled: no agreed time or open offer, and under 48 hours to go.
   reason: 'disputed' | 'overdue' | 'unscheduled';
 }
+
+// A decided tournament match with at least one replay, for /replays. Like
+// the ladder list it doesn't say who won.
+export interface TournamentReplayRow {
+  matchId: string;
+  tournament: { slug: string; title: string };
+  label: string; // "Stage 2 · Semi-finals"
+  a: PlayerRef;
+  b: PlayerRef;
+  playedAt: string; // when the result became final
+  games: { gameNo: number; mapName: string | null; fileName: string; sizeBytes: number | null }[];
+}

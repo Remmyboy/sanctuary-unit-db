@@ -20,6 +20,7 @@ import {
   type TournamentRow,
 } from './tournaments';
 import { scoreSeries } from '../lib/tournament/lifecycle';
+import { roundLabel } from '../lib/tournament/labels';
 import { REPLAY_MAX_BYTES, safeReplayName } from '../lib/match-replay';
 import type { Me } from '../lib/ladder-types';
 import type { StageFormat, StageSettings } from '../lib/tournament/stage';
@@ -32,6 +33,7 @@ import type {
   PlayerRef,
   ProposalView,
   RoundMapView,
+  TournamentReplayRow,
 } from '../lib/tournament/views';
 
 const OPEN = ['ready', 'reported', 'disputed'];
@@ -590,4 +592,93 @@ export async function myMatches(me: Me): Promise<MyMatchView[]> {
       waitingOnMe,
     };
   });
+}
+
+// Decided matches with replays, newest first, for /replays: public once the
+// result stands, like the download route.
+const REPLAY_PAGE = 30;
+export async function tournamentReplays(
+  page: number,
+): Promise<{ rows: TournamentReplayRow[]; hasMore: boolean }> {
+  const db = sql();
+  const matches = await db<
+    (MatchRow & {
+      slug: string;
+      title: string;
+      stage_no: number;
+      stages: number;
+      format: StageFormat;
+      rounds: number;
+    })[]
+  >`
+    select m.*, t.slug, t.title, s.stage_no, s.format,
+           (select count(*) from tournament_stages x where x.tournament_id = t.id)::int as stages,
+           (select max(x.round) from tournament_matches x where x.stage_id = m.stage_id and x.side = m.side)::int
+             as rounds
+    from tournament_matches m
+    join tournament_stages s on s.id = m.stage_id join tournaments t on t.id = s.tournament_id
+    where m.state = 'final' and t.status in ('active', 'finished')
+      and exists (select 1 from tournament_games g where g.match_id = m.id and g.replay_status = 'ready')
+    order by m.final_at desc nulls last, m.id
+    limit ${REPLAY_PAGE + 1} offset ${page * REPLAY_PAGE}`;
+  const shown = matches.slice(0, REPLAY_PAGE);
+  if (!shown.length) return { rows: [], hasMore: false };
+
+  const ids = shown.map((m) => m.id);
+  const games = await db<
+    {
+      match_id: string;
+      game_no: number;
+      replay_name: string | null;
+      replay_bytes: number | null;
+      map_name: string | null;
+    }[]
+  >`
+    select g.match_id, g.game_no, g.replay_name, g.replay_bytes,
+           coalesce(rm.official_map, tm.name) as map_name
+    from tournament_games g
+    join tournament_matches m on m.id = g.match_id
+    left join tournament_round_maps rm
+      on rm.stage_id = m.stage_id and rm.side = m.side and rm.round = m.round and rm.game_no = g.game_no
+    left join tournament_map_versions v on v.id = rm.map_version_id
+    left join tournament_maps tm on tm.id = v.map_id
+    where g.match_id in ${db(ids)} and g.replay_status = 'ready'
+    order by g.game_no`;
+  const players = new Map<string, PlayerRef>();
+  for (const p of await db<PlayerRow[]>`
+    select id, steam_id, coalesce(display_name, persona_name) as name, avatar_url, null as discord_handle,
+           null as timezone
+    from players where id in ${db([...new Set(shown.flatMap((m) => [m.player_a!, m.player_b!]))])}`) {
+    players.set(p.id, ref(p));
+  }
+
+  const rows = shown.flatMap((m): TournamentReplayRow[] => {
+    const a = players.get(m.player_a!);
+    const b = players.get(m.player_b!);
+    if (!a || !b) return [];
+    const parts = [
+      ...(m.stages > 1 ? [`Stage ${m.stage_no}`] : []),
+      ...(m.group_no !== null ? [`Group ${m.group_no}`] : []),
+      roundLabel(m.format, m.side, m.round, m.rounds),
+    ];
+    return [
+      {
+        matchId: m.id,
+        tournament: { slug: m.slug, title: m.title },
+        label: parts.join(' · '),
+        a,
+        b,
+        playedAt: (m.final_at ?? new Date()).toISOString(),
+        games: games
+          .filter((g) => g.match_id === m.id)
+          .map((g) => ({
+            gameNo: g.game_no,
+            mapName: g.map_name,
+            fileName: g.replay_name ?? `game-${g.game_no}.sanreplay`,
+            sizeBytes: g.replay_bytes,
+          })),
+      },
+    ];
+  });
+  return { rows, hasMore: matches.length > REPLAY_PAGE };
 }

@@ -2,23 +2,27 @@
 // and when, and the replay to download, but never who won. Opening a game
 // shows it the same way, with the result and stats behind a reveal
 // (replays_.$matchId.tsx). Public; degrades to its empty state when the
-// backend is unreachable, like the ladder.
+// backend is unreachable, like the ladder. The Tournaments tab lists decided
+// tournament matches with their replays, game by game, also without the
+// result (the match page has it).
 
 import { useEffect, useState } from 'react';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { PageHead } from '../components/PageHead';
 import { formatBytes, formatPlayed } from '../lib/match-replay';
 import { replayList } from '../server/replay-fns';
+import { tournamentReplayList } from '../server/tournament-fns';
 import type { ReplayListRow } from '../lib/ladder-types';
+import type { TournamentReplayRow } from '../lib/tournament/views';
 
 interface ReplaysSearch {
-  only?: string; // 'replays': games with a replay to download
+  only?: string; // 'replays': games with a replay to download; 'tournaments': tournament matches
 }
 
 export const Route = createFileRoute('/replays')({
   ssr: false,
   validateSearch: (raw: Record<string, unknown>): ReplaysSearch => ({
-    only: raw.only === 'replays' ? 'replays' : undefined,
+    only: raw.only === 'replays' || raw.only === 'tournaments' ? raw.only : undefined,
   }),
   head: () => ({
     meta: [
@@ -36,6 +40,7 @@ export const Route = createFileRoute('/replays')({
 function ReplaysPage() {
   const { only } = Route.useSearch();
   const withReplay = only === 'replays';
+  const tournaments = only === 'tournaments';
 
   return (
     <>
@@ -45,16 +50,19 @@ function ReplaysPage() {
       </PageHead>
       <div className="toolbar">
         <div className="chips" role="group" aria-label="Show">
-          <Link to="/replays" search={{}} className="chip" aria-pressed={!withReplay}>
+          <Link to="/replays" search={{}} className="chip" aria-pressed={!withReplay && !tournaments}>
             All games
           </Link>
           <Link to="/replays" search={{ only: 'replays' }} className="chip" aria-pressed={withReplay}>
             With a replay
           </Link>
+          <Link to="/replays" search={{ only: 'tournaments' }} className="chip" aria-pressed={tournaments}>
+            Tournaments
+          </Link>
         </div>
       </div>
       {/* Keyed: a new filter is a new list, from page one. */}
-      <ReplayList key={String(withReplay)} withReplay={withReplay} />
+      {tournaments ? <TournamentReplays /> : <ReplayList key={String(withReplay)} withReplay={withReplay} />}
     </>
   );
 }
@@ -172,6 +180,117 @@ function ReplayList({ withReplay }: { withReplay: boolean }) {
           {hasMore && (
             <button type="button" className="btn replay-more" disabled={loading} onClick={more}>
               {loading ? 'Loading…' : 'Older games'}
+            </button>
+          )}
+        </>
+      )}
+    </main>
+  );
+}
+
+function TournamentReplays() {
+  const [rows, setRows] = useState<TournamentReplayRow[] | null | undefined>(undefined);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    tournamentReplayList({ data: { page: 0 } })
+      .then((r) => {
+        if (!alive) return;
+        setRows(r.rows);
+        setHasMore(r.hasMore);
+      })
+      .catch(() => alive && setRows(null));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const more = () => {
+    setLoading(true);
+    tournamentReplayList({ data: { page: page + 1 } })
+      .then((r) => {
+        setRows((prev) => [...(prev ?? []), ...r.rows]);
+        setHasMore(r.hasMore);
+        setPage(page + 1);
+      })
+      .catch(() => setHasMore(false))
+      .finally(() => setLoading(false));
+  };
+
+  return (
+    <main className="replays">
+      {rows === undefined ? null : rows === null ? (
+        <p className="empty">Replays aren't reachable right now — they'll be back shortly.</p>
+      ) : rows.length === 0 ? (
+        <p className="empty">
+          No tournament replays yet. Players attach them when they report a match.{' '}
+          <Link to="/tournaments">See tournaments</Link>
+        </p>
+      ) : (
+        <>
+          <table className="lb-table replay-table t-replay-table">
+            <thead>
+              <tr>
+                <th>Players</th>
+                <th>Tournament</th>
+                <th>Played</th>
+                <th>Replays</th>
+                <th aria-label="Match" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.matchId}>
+                  <td className="replay-players">
+                    {r.a.name}
+                    <span className="vs"> vs </span>
+                    {r.b.name}
+                  </td>
+                  <td>
+                    <Link to="/tournaments/$slug" params={{ slug: r.tournament.slug }} className="linkish">
+                      {r.tournament.title}
+                    </Link>
+                    <div className="dim t-replay-round">{r.label}</div>
+                  </td>
+                  <td className="dim">{formatPlayed(r.playedAt)}</td>
+                  <td>
+                    <div className="t-replay-games">
+                      {r.games.map((g) => (
+                        <a
+                          key={g.gameNo}
+                          className="btn replay-dl"
+                          href={`/api/tournament-replays/${r.matchId}/${g.gameNo}`}
+                          download={g.fileName}
+                          title={[g.mapName, g.sizeBytes !== null ? formatBytes(g.sizeBytes) : null]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        >
+                          Game {g.gameNo}
+                          {g.mapName && <span className="t-replay-map">{g.mapName}</span>}
+                        </a>
+                      ))}
+                    </div>
+                  </td>
+                  <td>
+                    <Link
+                      to="/tournaments/$slug/match/$matchId"
+                      params={{ slug: r.tournament.slug, matchId: r.matchId }}
+                      className="linkish"
+                      title="The match page shows the result"
+                    >
+                      Match →
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {hasMore && (
+            <button type="button" className="btn replay-more" disabled={loading} onClick={more}>
+              {loading ? 'Loading…' : 'Older matches'}
             </button>
           )}
         </>

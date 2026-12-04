@@ -57,6 +57,7 @@ import {
   proposeTimes,
   reportSeries,
   startReplayUpload,
+  tournamentReplays,
   withdrawProposal,
   type GameReport,
 } from './tournament-matches';
@@ -72,6 +73,7 @@ import type {
   TournamentHistoryRow,
   TournamentSummary,
   TournamentView,
+  TournamentReplayRow,
   AttentionView,
   DecisionPreview,
   DirectorDecision,
@@ -686,3 +688,15 @@ export const tournamentExtend = createServerFn({ method: 'POST' })
   .handler(async ({ data }): Promise<void> => {
     await extendDeadline(await requirePlayer(), data.matchId, data.until);
   });
+
+// Decided matches with replays, for the Tournaments tab of /replays.
+export const tournamentReplayList = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { page: number } => {
+    const page = obj(data).page;
+    return {
+      page: typeof page === 'number' && Number.isInteger(page) && page >= 0 ? Math.min(page, 200) : 0,
+    };
+  })
+  .handler(async ({ data }): Promise<{ rows: TournamentReplayRow[]; hasMore: boolean }> =>
+    tournamentReplays(data.page),
+  );
