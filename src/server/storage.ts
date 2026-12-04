@@ -80,6 +80,18 @@ export async function putObject(key: string, body: Uint8Array<ArrayBuffer>): Pro
   if (!res.ok) throw new Error(`R2 PUT ${key}: ${res.status}`);
 }
 
+// The first `bytes` bytes of an object (a magic-number check), or null when
+// there is no such object.
+export async function readObjectStart(key: string, bytes: number): Promise<Uint8Array | null> {
+  const res = await client().client.fetch(objectUrl(key), {
+    headers: { Range: `bytes=0-${bytes - 1}` },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`R2 GET ${key}: ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer()).slice(0, bytes);
+}
+
 // Deleting a missing object succeeds (S3 semantics), so this is idempotent.
 export async function deleteObject(key: string): Promise<void> {
   const res = await client().client.fetch(objectUrl(key), {

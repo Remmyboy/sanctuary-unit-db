@@ -17,6 +17,8 @@ import {
   adminMatches,
   adminResolve,
 } from '../server/admin-fns';
+import { adminHosts, adminSetHost, type HostRow } from '../server/tournament-fns';
+import { errorText } from '../lib/tournament/upload';
 import type {
   AdminMatches,
   DisputeView,
@@ -245,6 +247,13 @@ function AdminPage() {
       </p>
       <MapPools />
 
+      <h1>Tournament hosts</h1>
+      <p className="hint">
+        Hosts can create tournaments and upload to the tournament map library. Add a player by their Steam ID;
+        they must have signed in to the site once.
+      </p>
+      <TournamentHosts />
+
       <h1>Mod test bench</h1>
       <ModTestBench me={me} />
     </main>
@@ -445,6 +454,76 @@ function MatchRow({ match: m, busy, onDelete }: { match: MatchView; busy: boolea
           {m.status === 'completed' ? 'Delete & reverse ratings' : 'Delete'}
         </button>
       </div>
+    </div>
+  );
+}
+
+function TournamentHosts() {
+  const [hosts, setHosts] = useState<HostRow[] | null>(null);
+  const [steamId, setSteamId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = () =>
+    adminHosts()
+      .then(setHosts)
+      .catch(() => setHosts([]));
+  useEffect(() => {
+    void load();
+  }, []);
+  const set = (id: string, isHost: boolean) => {
+    setBusy(true);
+    setError(null);
+    adminSetHost({ data: { steamId: id, isHost } })
+      .then(load)
+      .then(() => isHost && setSteamId(''))
+      .catch((e) => setError(errorText(e)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="t-hosts">
+      {hosts === null ? null : hosts.length === 0 ? (
+        <p className="empty">No hosts yet.</p>
+      ) : (
+        <ul>
+          {hosts.map((h) => (
+            <li key={h.playerId}>
+              <Link to="/ladder/player/$steamId" params={{ steamId: h.steamId }}>
+                {h.name}
+              </Link>{' '}
+              <span className="dim">{h.steamId}</span>{' '}
+              <button
+                type="button"
+                className="linkish danger"
+                disabled={busy}
+                onClick={() =>
+                  window.confirm(`Stop ${h.name} hosting? Their tournaments stay.`) && set(h.steamId, false)
+                }
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="match-actions"
+        onSubmit={(e) => {
+          e.preventDefault();
+          set(steamId.trim(), true);
+        }}
+      >
+        <input
+          className="t-input"
+          placeholder="Steam ID (17 digits)"
+          value={steamId}
+          onChange={(e) => setSteamId(e.target.value)}
+        />
+        <button type="submit" className="btn" disabled={busy || !/^\d{17}$/.test(steamId.trim())}>
+          Make host
+        </button>
+      </form>
+      {error && <p className="t-error">{error}</p>}
     </div>
   );
 }

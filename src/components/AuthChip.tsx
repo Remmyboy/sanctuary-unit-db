@@ -48,6 +48,11 @@ export function AuthChip() {
           Your match
         </Link>
       )}
+      {(me.isHost || me.isAdmin) && (
+        <Link to="/tournaments" className="navlink" activeProps={{ className: 'navlink active' }}>
+          Tournaments
+        </Link>
+      )}
       {me.isAdmin && (
         <Link to="/ladder/admin" className="navlink" activeProps={{ className: 'navlink active' }}>
           Admin

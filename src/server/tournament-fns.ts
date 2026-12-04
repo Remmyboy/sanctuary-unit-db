@@ -8,6 +8,16 @@ import { sql } from './db';
 import { loadSessionPlayer, requireAdmin, requireHost, requirePlayer } from './player';
 import { deleteObject, storageConfigured } from './storage';
 import {
+  finishMapUpload,
+  listMaps,
+  renameMap,
+  setBanner,
+  setMapHidden,
+  startImageUpload,
+  startMapUpload,
+  type LibraryMap,
+} from './tournament-uploads';
+import {
   advanceStage,
   checkIn,
   createTournament,
@@ -327,13 +337,121 @@ export const tournamentProfile = createServerFn({ method: 'POST' })
 
 // ---- admin ---------------------------------------------------------------------
 
+export interface HostRow {
+  playerId: string;
+  steamId: string;
+  name: string;
+}
+
+export const adminHosts = createServerFn({ method: 'POST' }).handler(async (): Promise<HostRow[]> => {
+  await requireAdmin();
+  const rows = await sql()<{ id: string; steam_id: string; name: string }[]>`
+    select id, steam_id, coalesce(display_name, persona_name) as name
+    from players where is_host order by lower(coalesce(display_name, persona_name))`;
+  return rows.map((r) => ({ playerId: r.id, steamId: r.steam_id, name: r.name }));
+});
+
+// Grants or takes away hosting, by Steam ID (the player must have signed in
+// to the site once).
 export const adminSetHost = createServerFn({ method: 'POST' })
-  .validator((data: unknown): { playerId: string; isHost: boolean } => {
+  .validator((data: unknown): { steamId: string; isHost: boolean } => {
     const d = obj(data);
     if (typeof d.isHost !== 'boolean') throw new Error('isHost required');
-    return { playerId: uuid(d.playerId, 'playerId'), isHost: d.isHost };
+    if (typeof d.steamId !== 'string' || !/^\d{17}$/.test(d.steamId.trim())) {
+      throw new Error('A 17-digit Steam ID is required.');
+    }
+    return { steamId: d.steamId.trim(), isHost: d.isHost };
   })
   .handler(async ({ data }): Promise<void> => {
     await requireAdmin();
-    await setHost(data.playerId, data.isHost);
+    const [p] = await sql()<{ id: string }[]>`select id from players where steam_id = ${data.steamId}`;
+    if (!p) throw new Error("That player hasn't signed in to the site yet.");
+    await setHost(p.id, data.isHost);
   });
+
+// ---- uploads and the map library --------------------------------------------------
+
+const requireStorage = () => {
+  if (!storageConfigured()) throw new Error('File storage is not set up on this site.');
+};
+
+export const tournamentImageUpload = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { id: string; contentType: string; sizeBytes: number } => {
+    const d = obj(data);
+    if (typeof d.contentType !== 'string') throw new Error('contentType required');
+    const sizeBytes = optionalInt(d.sizeBytes, 'Size', 1, 100 * 1024 * 1024);
+    if (sizeBytes === undefined) throw new Error('sizeBytes required');
+    return { id: uuid(d.id), contentType: d.contentType, sizeBytes };
+  })
+  .handler(async ({ data }): Promise<{ putUrl: string; path: string }> => {
+    requireStorage();
+    return startImageUpload(await requirePlayer(), data.id, data.contentType, data.sizeBytes);
+  });
+
+export const tournamentSetBanner = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { id: string; path: string | null } => {
+    const d = obj(data);
+    if (d.path !== null && typeof d.path !== 'string') throw new Error('path required');
+    return { id: uuid(d.id), path: d.path as string | null };
+  })
+  .handler(async ({ data }): Promise<void> => {
+    if (data.path !== null) requireStorage();
+    await setBanner(await requirePlayer(), data.id, data.path);
+  });
+
+export const mapLibrary = createServerFn({ method: 'POST' }).handler(async (): Promise<LibraryMap[]> =>
+  listMaps(await loadSessionPlayer()),
+);
+
+export const mapUploadStart = createServerFn({ method: 'POST' })
+  .validator(
+    (
+      data: unknown,
+    ): { target: { mapId: string } | { name: string }; fileName: string; sizeBytes: number } => {
+      const d = obj(data);
+      const target =
+        d.mapId != null ? { mapId: uuid(d.mapId, 'mapId') } : { name: text(d.name, 'Map name', 1, 80) };
+      if (typeof d.fileName !== 'string') throw new Error('fileName required');
+      const sizeBytes = optionalInt(d.sizeBytes, 'Size', 1, 1024 * 1024 * 1024);
+      if (sizeBytes === undefined) throw new Error('sizeBytes required');
+      return { target, fileName: d.fileName, sizeBytes };
+    },
+  )
+  .handler(async ({ data }): Promise<{ versionId: string; putUrl: string }> => {
+    requireStorage();
+    return startMapUpload(await requireHost(), data.target, data.fileName, data.sizeBytes);
+  });
+
+export const mapUploadDone = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { versionId: string } => ({
+    versionId: uuid(obj(data).versionId, 'versionId'),
+  }))
+  .handler(async ({ data }): Promise<void> => {
+    requireStorage();
+    await finishMapUpload(await requireHost(), data.versionId);
+  });
+
+export const mapSetHidden = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { mapId: string; hidden: boolean } => {
+    const d = obj(data);
+    if (typeof d.hidden !== 'boolean') throw new Error('hidden required');
+    return { mapId: uuid(d.mapId, 'mapId'), hidden: d.hidden };
+  })
+  .handler(async ({ data }): Promise<void> => {
+    await setMapHidden(await requireHost(), data.mapId, data.hidden);
+  });
+
+export const mapRename = createServerFn({ method: 'POST' })
+  .validator((data: unknown): { mapId: string; name: string } => {
+    const d = obj(data);
+    return { mapId: uuid(d.mapId, 'mapId'), name: text(d.name, 'Map name', 1, 80) };
+  })
+  .handler(async ({ data }): Promise<void> => {
+    await renameMap(await requireHost(), data.mapId, data.name);
+  });
+
+// The official maps a director can pick from: the ladder's pools.
+export const officialMaps = createServerFn({ method: 'POST' }).handler(async (): Promise<string[]> => {
+  const rows = await sql()<{ name: string }[]>`select distinct name from ladder_maps order by name`;
+  return rows.map((r) => r.name);
+});

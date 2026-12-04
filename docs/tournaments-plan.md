@@ -143,7 +143,7 @@ One branch. Everything stays hidden behind the host flag until it's complete.
    formats, stages, byes, resets and tiebreaks.
 3. ✅ **Database schema and server functions**: hosts, lifecycle, signups,
    waitlist, check-in, bans, the `tournament` rating.
-4. **Host UI**: create and edit, page editor, map library, seeding.
+4. ✅ **Host UI**: create and edit, page editor, map library, seeding.
 5. **Player-facing pages**: public page, bracket and standings, match pages
    with scheduling and the thread, reporting with replays, profile history.
 6. **Director tools**: overdue dashboard, cascading overrides, removals and

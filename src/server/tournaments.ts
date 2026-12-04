@@ -21,6 +21,7 @@ import {
   type TournamentStatus,
 } from '../lib/tournament/lifecycle';
 import { advanceFromGroups } from '../lib/tournament/advance';
+import { cleanDoc } from '../lib/tournament/rich-doc';
 import {
   DECIDED_STATES,
   stageProblem,
@@ -338,6 +339,8 @@ async function uniqueSlug(tx: Tx, title: string): Promise<string> {
       (r) => r.slug,
     ),
   );
+  // 'maps' is the map library's address, not a tournament's.
+  if (base === 'maps') taken.add(base);
   if (!taken.has(base)) return base;
   for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
 }
@@ -363,6 +366,8 @@ export async function updateDetails(me: Me, id: string, d: TournamentDetails): P
   await withTournament(id, async (tx, t) => {
     requireDirectorOf(me, t);
     if (t.status === 'finished' || t.status === 'cancelled') throw new Error('This tournament is closed.');
+    // Only the allowlisted document shape is ever stored (lib/tournament/rich-doc.ts).
+    const description = cleanDoc(d.description);
     if (
       d.signupCap !== null &&
       t.signup_cap !== d.signupCap &&
@@ -371,7 +376,7 @@ export async function updateDetails(me: Me, id: string, d: TournamentDetails): P
       throw new Error('The cap can only change while signups are open.');
     }
     await tx`
-      update tournaments set title = ${d.title}, description = ${d.description === null ? null : tx.json(d.description as never)},
+      update tournaments set title = ${d.title}, description = ${description === null ? null : tx.json(description as never)},
         stream_url = ${d.streamUrl}, starts_at = ${d.startsAt}, signup_cap = ${d.signupCap},
         checkin_enabled = ${d.checkinEnabled}, checkin_opens_at = ${d.checkinOpensAt},
         checkin_closes_at = ${d.checkinClosesAt}, updated_at = now()
@@ -430,6 +435,14 @@ export async function setRound(me: Me, id: string, stageId: string, r: RoundConf
     for (const m of r.maps) {
       if ((m.officialMap === null) === (m.mapVersionId === null))
         throw new Error('Each game needs exactly one map.');
+    }
+    const versionIds = [...new Set(r.maps.flatMap((m) => (m.mapVersionId ? [m.mapVersionId] : [])))];
+    if (versionIds.length) {
+      const ok = await tx<{ id: string }[]>`
+        select v.id from tournament_map_versions v join tournament_maps m on m.id = v.map_id
+        where v.id in ${tx(versionIds)} and v.status = 'ready' and not m.hidden`;
+      if (ok.length !== versionIds.length)
+        throw new Error('A chosen library map is hidden or no longer available.');
     }
     const started = stage.status === 'active' || stage.status === 'complete';
     if (started) {
@@ -953,7 +966,7 @@ export async function loadTournament(id: string, me: Me | null): Promise<Tournam
     signupCap: t.signup_cap,
     formats: stageRows.map((s) => s.format),
     description: t.description,
-    bannerUrl: null, // banner uploads arrive with the host UI
+    bannerUrl: t.banner_key ? `/api/${t.banner_key}` : null, // served by api.tournament-images
     streamUrl: t.stream_url,
     checkinEnabled: t.checkin_enabled,
     checkinOpensAt: t.checkin_opens_at?.toISOString() ?? null,
