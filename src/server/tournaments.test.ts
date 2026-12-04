@@ -677,7 +677,7 @@ describe('tournament replays', () => {
        where match_id = $1 and game_no = 2`,
       [semi.id],
     );
-    const mine = (rows: { matchId: string }[]) => rows.filter((r) => r.matchId === semi.id);
+    const mine = <R extends { matchId: string }>(rows: R[]) => rows.filter((r) => r.matchId === semi.id);
     // Reported, not confirmed: not public yet.
     expect(mine((await tm.tournamentReplays(0)).rows)).toEqual([]);
     await tm.confirmReport(b, semi.id);
