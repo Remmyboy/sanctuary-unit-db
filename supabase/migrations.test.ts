@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { applyTeamResult, type EloPlayer } from '../src/lib/elo';
+import { applyResult, applyTeamResult, type EloPlayer } from '../src/lib/elo';
 import { pairQueue, type QueueCandidate } from '../src/lib/matchmaking';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -151,6 +151,103 @@ describe('apply_match_result matches src/lib/elo.ts', () => {
     }
     expect(mismatches).toEqual([]);
   }, 60_000);
+});
+
+describe('apply_tournament_game matches src/lib/elo.ts', () => {
+  // A one-game series between two fresh players with the given tournament
+  // ratings; rates game 1 and returns both players' ratings after.
+  async function rateGame(winner: EloPlayer, loser: EloPlayer) {
+    const host = await addPlayer();
+    const a = await addPlayer();
+    const b = await addPlayer();
+    for (const [id, p] of [
+      [a, winner],
+      [b, loser],
+    ] as const) {
+      await db.query(
+        `insert into player_ratings (player_id, mode, rating, games_played) values ($1, 'tournament', $2, $3)`,
+        [id, p.rating, p.gamesPlayed],
+      );
+    }
+    const { rows: t } = await db.query<{ id: string }>(
+      `insert into tournaments (slug, host_id, title) values ($1, $2, 'Test cup') returning id`,
+      [`cup-${a.slice(0, 8)}`, host],
+    );
+    const { rows: s } = await db.query<{ id: string }>(
+      `insert into tournament_stages (tournament_id, stage_no, format) values ($1, 1, 'single') returning id`,
+      [t[0].id],
+    );
+    const { rows: m } = await db.query<{ id: string }>(
+      `insert into tournament_matches (stage_id, key, side, round, ord, player_a, player_b, state, winner_id)
+       values ($1, 'W1-1', 'winners', 1, 1, $2, $3, 'final', $2) returning id`,
+      [s[0].id, a, b],
+    );
+    const matchId = m[0].id;
+    await db.query(`insert into tournament_games (match_id, game_no, winner_id) values ($1, 1, $2)`, [
+      matchId,
+      a,
+    ]);
+    await db.query('select apply_tournament_game($1, 1)', [matchId]);
+    const rating = async (id: string) =>
+      (
+        await db.query<{ rating: number; games_played: number; wins: number; losses: number }>(
+          `select rating, games_played, wins, losses from player_ratings where player_id = $1 and mode = 'tournament'`,
+          [id],
+        )
+      ).rows[0];
+    return { matchId, a, b, rating };
+  }
+
+  const p = (rating: number, gamesPlayed: number): EloPlayer => ({ rating, gamesPlayed });
+
+  it('agrees with applyResult on a sweep of ratings and game counts', async () => {
+    const mismatches: string[] = [];
+    for (const [w, l] of [
+      [p(1000, 0), p(1000, 0)],
+      [p(1000, 9), p(1000, 10)],
+      [p(1400, 30), p(1000, 30)],
+      [p(1000, 30), p(1400, 3)],
+      [p(150, 30), p(110, 4)],
+      [p(1017, 12), p(1000, 12)],
+    ]) {
+      const { a, b, rating } = await rateGame(w, l);
+      const ts = applyResult(w, l);
+      const [ra, rb] = [await rating(a), await rating(b)];
+      if (ra.rating !== ts.winnerAfter || rb.rating !== ts.loserAfter) {
+        mismatches.push(
+          `${w.rating} beat ${l.rating}: sql ${ra.rating}/${rb.rating}, ts ${ts.winnerAfter}/${ts.loserAfter}`,
+        );
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+
+  it('rates a game once, and revert_tournament_game undoes it exactly', async () => {
+    const { matchId, a, b, rating } = await rateGame(p(1200, 20), p(1100, 20));
+    const after = await rating(a);
+    await db.query('select apply_tournament_game($1, 1)', [matchId]); // no double count
+    expect(await rating(a)).toEqual(after);
+    expect(after).toMatchObject({ games_played: 21, wins: 1 });
+
+    await db.query('select revert_tournament_game($1, 1)', [matchId]);
+    expect(await rating(a)).toEqual({ rating: 1200, games_played: 20, wins: 0, losses: 0 });
+    expect(await rating(b)).toEqual({ rating: 1100, games_played: 20, wins: 0, losses: 0 });
+    const { rows } = await db.query<{ rated_at: string | null }>(
+      `select rated_at from tournament_games where match_id = $1`,
+      [matchId],
+    );
+    expect(rows[0].rated_at).toBeNull();
+  });
+
+  it('accepts a tournament rating row next to the ladder modes', async () => {
+    const id = await addPlayer();
+    await expect(
+      db.query(`insert into player_ratings (player_id, mode) values ($1, 'tournament')`, [id]),
+    ).resolves.toBeDefined();
+    await expect(
+      db.query(`insert into player_ratings (player_id, mode) values ($1, 'ffa')`, [id]),
+    ).rejects.toThrow();
+  });
 });
 
 describe('pair_queue matches src/lib/matchmaking.ts', () => {

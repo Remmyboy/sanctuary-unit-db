@@ -73,6 +73,8 @@ export interface ResolvedMatch {
   winner: Occupant;
   loser: Occupant;
   result?: MatchResult;
+  // Set when the match went through unplayed because this player withdrew.
+  forfeitedBy?: PlayerId;
 }
 
 export interface Placement {

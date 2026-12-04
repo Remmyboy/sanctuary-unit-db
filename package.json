@@ -52,6 +52,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.8",
+    "@electric-sql/pglite-socket": "0.2.11",
     "@eslint/js": "^10.0.1",
     "@jsquash/webp": "^1.5.0",
     "@playwright/test": "^1.62.1",

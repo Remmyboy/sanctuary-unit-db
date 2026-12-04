@@ -139,9 +139,9 @@ needs exactly 3 maps.
 One branch. Everything stays hidden behind the host flag until it's complete.
 
 1. ~~**Steam playtest probe**~~: done. The check was dropped; see "Probe results".
-2. **Bracket engine**: pure TypeScript, written test-first. All four
+2. ✅ **Bracket engine**: pure TypeScript, written test-first. All four
    formats, stages, byes, resets and tiebreaks.
-3. **Database schema and server functions**: hosts, lifecycle, signups,
+3. ✅ **Database schema and server functions**: hosts, lifecycle, signups,
    waitlist, check-in, bans, the `tournament` rating.
 4. **Host UI**: create and edit, page editor, map library, seeding.
 5. **Player-facing pages**: public page, bracket and standings, match pages

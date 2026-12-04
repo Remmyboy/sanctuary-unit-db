@@ -253,8 +253,14 @@ export function resolveElimination(
       continue;
     }
 
-    if (a && withdrawn.has(a)) a = null;
-    if (b && withdrawn.has(b)) b = null;
+    if (a && withdrawn.has(a)) {
+      resolved.forfeitedBy = a;
+      a = null;
+    }
+    if (b && withdrawn.has(b)) {
+      resolved.forfeitedBy = b;
+      b = null;
+    }
     resolved.a = a;
     resolved.b = b;
     if (stored) stale.push(match.id);

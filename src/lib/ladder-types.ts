@@ -12,6 +12,7 @@ export interface Me {
   personaName: string;
   avatarUrl: string | null;
   isAdmin: boolean;
+  isHost: boolean; // may create tournaments (granted by the admin)
   openMatchId: string | null; // a match in progress/reported/disputed — the header links to it
 }
 

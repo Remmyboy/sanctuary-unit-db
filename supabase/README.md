@@ -21,6 +21,8 @@ Most functions are `create or replace`d by later migrations, so the first file t
 | `sweep_all()`                             | `0010_matchmaking_reasons`     |                        |                                                    |
 | `not_startable_reason(uuid, timestamptz)` | `0014_replay_state`            | 0012                   |                                                    |
 | `mm_launch_timeout(uuid, text)`           | `0012_auto_launch_game_closed` |                        |                                                    |
+| `apply_tournament_game(uuid, integer)`    | `0017_tournaments`             |                        | `src/lib/elo.ts` `applyResult`                     |
+| `revert_tournament_game(uuid, integer)`   | `0017_tournaments`             |                        |                                                    |
 
 Dropped: the one-argument `pair_queue(text[])` (0002, kept as a compatibility overload in 0005), removed by 0006.
 
