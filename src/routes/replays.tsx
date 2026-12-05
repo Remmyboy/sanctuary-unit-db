@@ -231,6 +231,9 @@ function TournamentReplays() {
         </p>
       ) : (
         <>
+          <p className="hint t-replay-hint">
+            Decided tournament matches, a replay per game. The list doesn't say who won; the match page does.
+          </p>
           <table className="lb-table replay-table t-replay-table">
             <thead>
               <tr>

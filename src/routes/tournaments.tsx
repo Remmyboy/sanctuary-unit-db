@@ -1,13 +1,12 @@
 // Tournaments: the signed-in player's open matches, the tournaments open or
 // running, past ones, and (for hosts) their own, with the button that starts
-// a new one. Not on the site nav yet: the
-// module is opened up once players can report results (docs/tournaments-plan.md).
+// a new one (docs/tournaments-plan.md).
 
 import { useEffect, useState } from 'react';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { PageHead } from '../components/PageHead';
 import { loadMe } from '../lib/auth';
-import { FORMAT_LABEL, MATCH_STATE_LABEL, STATUS_LABEL, formatWhen, fromNow } from '../lib/tournament/labels';
+import { FORMAT_LABEL, STATUS_LABEL, formatWhen, fromNow, isPast } from '../lib/tournament/labels';
 import { errorText } from '../lib/tournament/upload';
 import { tournamentCreate, tournamentMyMatches, tournamentsList } from '../server/tournament-fns';
 import type { Me } from '../lib/ladder-types';
@@ -44,6 +43,7 @@ function TournamentsPage() {
         Community tournaments: sign up, arrange your games with your opponent, play them, and report the
         result.
       </PageHead>
+      {me && me.tournamentMatches > 0 && <MyMatches />}
       <div className="toolbar">
         <div className="chips" role="group" aria-label="Show">
           <Link to="/tournaments" search={{}} className="chip" aria-pressed={scope === 'open'}>
@@ -69,7 +69,6 @@ function TournamentsPage() {
           </Link>
         )}
       </div>
-      {me && me.tournamentMatches > 0 && <MyMatches />}
       <TournamentList key={scope} scope={scope} />
     </>
   );
@@ -158,13 +157,25 @@ function TournamentList({ scope }: { scope: Scope }) {
                   {t.players}
                   {t.signupCap ? ` / ${t.signupCap}` : ''} players
                 </span>
-                {t.startsAt && <span>Starts {formatWhen(t.startsAt)}</span>}
+                <CardWhen t={t} />
               </span>
             </Link>
           ))}
         </div>
       )}
     </main>
+  );
+}
+
+// Signups: when it starts. Running: when it started. Finished: when it ended.
+function CardWhen({ t }: { t: TournamentSummary }) {
+  if (t.status === 'finished') return t.finishedAt ? <span>Finished {formatWhen(t.finishedAt)}</span> : null;
+  if (!t.startsAt) return null;
+  const started = t.status === 'active' || isPast(t.startsAt);
+  return (
+    <span>
+      {started ? 'Started' : 'Starts'} {formatWhen(t.startsAt)}
+    </span>
   );
 }
 
@@ -191,15 +202,35 @@ function MyMatches() {
             <Link
               to="/tournaments/$slug/match/$matchId"
               params={{ slug: m.tournament.slug, matchId: m.matchId }}
+              className="t-my-match"
             >
-              vs <strong>{m.opponent?.name ?? 'TBD'}</strong>
-            </Link>{' '}
-            <span className="dim">
-              in {m.tournament.title} · {MATCH_STATE_LABEL[m.state]}
-              {m.scheduledAt && ` · ${formatWhen(m.scheduledAt)}`}
-              {m.deadline && ` · deadline ${fromNow(m.deadline)}`}
-            </span>
-            {m.waitingOnMe && <span className="badge warn">{WAITING[m.waitingOnMe]}</span>}
+              <span className="t-my-match-who">
+                <span>
+                  vs <strong>{m.opponent?.name ?? 'TBD'}</strong>
+                </span>
+                <span className="dim">{m.tournament.title}</span>
+              </span>
+              <span className="t-my-match-when">
+                {m.waitingOnMe ? (
+                  <span className="badge warn">{WAITING[m.waitingOnMe]}</span>
+                ) : m.state === 'reported' ? (
+                  <span className="badge">Waiting for your opponent to confirm</span>
+                ) : m.state === 'disputed' ? (
+                  <span className="badge warn">Disputed: the director decides</span>
+                ) : null}
+                {m.scheduledAt ? (
+                  <span>Playing {formatWhen(m.scheduledAt)}</span>
+                ) : (
+                  m.state === 'ready' && !m.waitingOnMe && <span className="dim">No time agreed</span>
+                )}
+                {m.deadline && (
+                  <span className={isPast(m.deadline) ? 't-overdue' : 'dim'}>
+                    {isPast(m.deadline) ? 'Deadline passed ' : 'Deadline '}
+                    {fromNow(m.deadline)}
+                  </span>
+                )}
+              </span>
+            </Link>
           </li>
         ))}
       </ul>

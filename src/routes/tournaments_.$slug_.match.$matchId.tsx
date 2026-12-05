@@ -23,19 +23,21 @@ import { FACTIONS } from '../lib/mm';
 import {
   tournamentAcceptTime,
   tournamentConfirm,
+  tournamentDecide,
   tournamentDeleteMessage,
   tournamentDispute,
   tournamentMatch,
   tournamentPost,
+  tournamentPreviewDecision,
   tournamentPropose,
   tournamentReplayDone,
   tournamentReplayStart,
   tournamentReport,
   tournamentWithdrawTimes,
 } from '../server/tournament-fns';
-import { DirectorActions, decideWithPreview } from '../components/tournament/DirectorPanel';
+import { DecisionConfirm, DirectorActions } from '../components/tournament/DirectorPanel';
 import type { Me } from '../lib/ladder-types';
-import type { MatchPageView, MatchPlayerView } from '../lib/tournament/views';
+import type { DecisionPreview, MatchPageView, MatchPlayerView } from '../lib/tournament/views';
 
 export const Route = createFileRoute('/tournaments_/$slug_/match/$matchId')({
   ssr: false,
@@ -97,6 +99,11 @@ function MatchPage() {
   const m = page.match;
   const round = roundLabel(page.stage.format, m.side, m.round, page.roundsInSide);
   const nameOf = (id: string | null) => (id === m.a?.id ? m.a?.name : id === m.b?.id ? m.b?.name : 'Nobody');
+  const openOffer = page.proposals.find((p) => p.status === 'open');
+  const schedule = (page.me.canSchedule || (page.proposals.length > 0 && m.state === 'ready')) && (
+    <ScheduleSection page={page} reload={reload} />
+  );
+  const schedulingFirst = m.state === 'ready' && !m.scheduledAt;
 
   return (
     <main className="t-page t-match">
@@ -129,7 +136,13 @@ function MatchPage() {
               Agreed time: <strong>{formatWhen(m.scheduledAt)}</strong> ({fromNow(m.scheduledAt)})
             </>
           ) : (
-            m.state === 'ready' && <span className="dim">No time agreed yet.</span>
+            m.state === 'ready' && (
+              <span className="dim">
+                {openOffer
+                  ? `${nameOf(openOffer.proposerId)} has offered times: see below.`
+                  : 'No time agreed yet.'}
+              </span>
+            )
           )}
           {m.deadline && m.state !== 'final' && (
             <span className={isPast(m.deadline) ? 't-overdue' : 'dim'}>
@@ -167,6 +180,8 @@ function MatchPage() {
         )}
       </section>
 
+      {/* Before it's played, agreeing a time is the next step. */}
+      {schedulingFirst && schedule}
       <ResultSection page={page} reload={reload} nameOf={nameOf} />
       {(page.me.canDecide || page.me.canExtend) && (
         <section className="t-section">
@@ -188,9 +203,7 @@ function MatchPage() {
           />
         </section>
       )}
-      {(page.me.canSchedule || (page.proposals.length > 0 && m.state === 'ready')) && (
-        <ScheduleSection page={page} reload={reload} />
-      )}
+      {!schedulingFirst && schedule}
       {page.me.canTalk && <Thread page={page} me={me} reload={reload} />}
     </main>
   );
@@ -463,6 +476,8 @@ function ReportForm({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [nudge, setNudge] = useState<string | null>(null); // missing replays, asked once
+  const [override, setOverride] = useState<DecisionPreview | null>(null); // a director's, to confirm
 
   // Keep exactly as many rows as the series needs: a row appears for the
   // next game until someone has the wins, and rows after that go.
@@ -475,7 +490,10 @@ function ReportForm({
     }
     return { a, b };
   };
-  const setGame = (i: number, patch: Partial<DraftGame>) =>
+  const setGame = (i: number, patch: Partial<DraftGame>) => {
+    // A changed result needs a fresh preview (and a fresh look at replays).
+    setOverride(null);
+    setNudge(null);
     setGames((list) => {
       // A faction picked for one game carries to later games still blank:
       // players usually stick with one.
@@ -501,37 +519,25 @@ function ReportForm({
       }
       return trimmed;
     });
+  };
 
   const score = tally(games);
   const complete = score.a >= need || score.b >= need;
 
-  const submit = async () => {
-    const missing = games.filter((g) => !g.replay).length;
-    const hadReplays = page.games.filter((g) => g.replay?.status === 'ready').length;
-    // Players are nudged for replays; a director entering a result usually has none.
-    if (missing > 0 && hadReplays === 0 && page.me.side) {
-      const ok = window.confirm(
-        missing === games.length
-          ? 'No replays attached. Replays help settle disputes and let others watch. Report without them? (You can add them later.)'
-          : `${missing} game${missing === 1 ? ' has' : 's have'} no replay. Report anyway? (You can add them later.)`,
-      );
-      if (!ok) return;
-    }
+  const series = () =>
+    games.map((g) => ({
+      winner: g.winner as 'a' | 'b',
+      aFaction: g.aFaction || null,
+      bFaction: g.bFaction || null,
+    }));
+
+  // Sends the result, then uploads whatever replays were attached.
+  const send = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
     try {
       setStatus('Reporting…');
-      const series = games.map((g) => ({
-        winner: g.winner as 'a' | 'b',
-        aFaction: g.aFaction || null,
-        bFaction: g.bFaction || null,
-      }));
-      if (m.state === 'final') {
-        // A director's override: previewed, since it can undo later matches.
-        if (!(await decideWithPreview(m.id, { kind: 'series', games: series }, m.a, m.b))) return;
-      } else {
-        await tournamentReport({ data: { matchId: m.id, games: series } });
-      }
+      await fn();
       for (const [i, g] of games.entries()) {
         if (!g.replay) continue;
         await uploadReplay(m.id, i + 1, g.replay, (p) =>
@@ -545,6 +551,40 @@ function ReportForm({
       setBusy(false);
       setStatus(null);
     }
+  };
+
+  const submit = async (replaysChecked = false) => {
+    const missing = games.filter((g) => !g.replay).length;
+    const hadReplays = page.games.filter((g) => g.replay?.status === 'ready').length;
+    // Players are nudged for replays (once); a director entering a result
+    // usually has none.
+    if (!replaysChecked && missing > 0 && hadReplays === 0 && page.me.side) {
+      setNudge(
+        missing === games.length
+          ? 'No replays attached. Replays help settle disputes and let others watch the games.'
+          : `${missing} game${missing === 1 ? ' has' : 's have'} no replay attached.`,
+      );
+      return;
+    }
+    setNudge(null);
+    if (m.state === 'final') {
+      // A director's override: previewed, since it can undo later matches.
+      setBusy(true);
+      setError(null);
+      try {
+        setOverride(
+          await tournamentPreviewDecision({
+            data: { matchId: m.id, decision: { kind: 'series', games: series() } },
+          }),
+        );
+      } catch (e) {
+        setError(errorText(e));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    await send(() => tournamentReport({ data: { matchId: m.id, games: series() } }));
   };
 
   return (
@@ -612,16 +652,50 @@ function ReportForm({
           </label>
         </div>
       ))}
-      <div className="t-actions">
-        <button type="submit" className="btn primary" disabled={busy || !complete}>
-          Report {score.a}–{score.b}
-        </button>
-        <button type="button" className="linkish" onClick={onCancel}>
-          Cancel
-        </button>
-        {status && <span className="dim">{status}</span>}
-        {error && <p className="t-error">{error}</p>}
-      </div>
+      {override ? (
+        <DecisionConfirm
+          decision={{ kind: 'series', games: series() }}
+          preview={override}
+          a={m.a}
+          b={m.b}
+          busy={busy}
+          onCancel={() => setOverride(null)}
+          onConfirm={() =>
+            void send(() =>
+              tournamentDecide({ data: { matchId: m.id, decision: { kind: 'series', games: series() } } }),
+            )
+          }
+        />
+      ) : nudge ? (
+        <div className="t-nudge">
+          <p>
+            {nudge} <span className="dim">You can add them later, too.</span>
+          </p>
+          <div className="t-actions">
+            <button type="button" className="btn primary" disabled={busy} onClick={() => void submit(true)}>
+              Report without {games.some((g) => g.replay) ? 'the rest' : 'replays'}
+            </button>
+            <button type="button" className="linkish" onClick={() => setNudge(null)}>
+              Attach replays first
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="t-actions">
+          <button type="submit" className="btn primary" disabled={busy || !complete}>
+            {page.me.side ? 'Report' : 'Save'} {score.a}–{score.b}
+          </button>
+          <button type="button" className="linkish" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {(status || error) && (
+        <div className="t-actions">
+          {status && <span className="dim">{status}</span>}
+          {error && <p className="t-error">{error}</p>}
+        </div>
+      )}
     </form>
   );
 }

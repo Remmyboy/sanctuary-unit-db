@@ -1792,7 +1792,7 @@ img.unit-icon[data-muted='true'] {
 /* A page with a search in the bar (the units page) would squeeze it to
    nothing well before the nav runs out of room, so the search takes its own
    row under the bar first, and the nav stays on one line beside the brand. */
-@media (min-width: 1101px) and (max-width: 1400px) {
+@media (min-width: 1441px) and (max-width: 1700px) {
   .topbar:has(.header-slot:not(:empty)) {
     flex-wrap: wrap;
     height: auto;
@@ -1812,7 +1812,31 @@ img.unit-icon[data-muted='true'] {
   }
 }
 
-@media (max-width: 1100px) {
+/* Sixteen links in three groups need about 1450px beside the brand, GitHub
+   icon and account corner: a single bar from there up (tightened until
+   1700px, below), and below it the bar wraps. */
+@media (min-width: 1441px) and (max-width: 1700px) {
+  .nav {
+    gap: 2px;
+  }
+  .nav-group {
+    gap: 0;
+  }
+  .navlink {
+    padding: 0 7px;
+    font-size: 12.5px;
+    letter-spacing: 0.04em;
+  }
+  .navlink::after {
+    left: 5px;
+    right: 5px;
+  }
+  .nav-group + .nav-group::before {
+    margin: 0 6px 0 2px;
+  }
+}
+
+@media (max-width: 1440px) {
   /* The single bar wraps: the nav takes its own full-width row under the
      brand, and search drops to a row below that. */
   .topbar {
@@ -1826,6 +1850,12 @@ img.unit-icon[data-muted='true'] {
   }
   .brand {
     margin-right: auto;
+  }
+  /* On a phone the account corner can wrap under the brand (a match pill
+     and a name don't fit beside it). Kept to the right, it sits under the
+     GitHub icon, clear of the "Unofficial" sign hanging off the wordmark. */
+  .auth-chip {
+    margin-left: auto;
   }
   /* The nav scrolls sideways rather than wrapping, so the lit tab still sits
      on the bar's bottom edge. */
@@ -7787,6 +7817,11 @@ select.t-input {
 .t-statusbar .t-title {
   font-size: 24px;
 }
+/* The text column can shrink below the share link's length (it truncates). */
+.t-head > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
 .t-share {
   display: flex;
   flex-wrap: wrap;
@@ -7794,10 +7829,14 @@ select.t-input {
   align-items: center;
 }
 .t-share code {
+  flex: 0 1 auto;
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--text-dim);
-  word-break: break-all;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .t-grid {
   display: grid;
@@ -8053,9 +8092,17 @@ form.t-actions .t-input {
 }
 
 /* Brackets and standings on the public page. */
-.t-callout {
-  display: block;
+.t-callouts {
+  display: grid;
+  gap: 8px;
   margin: 0 0 18px;
+}
+.t-callout {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 16px;
   padding: 12px 16px;
   border: 1px solid var(--accent);
   border-radius: var(--radius);
@@ -8065,6 +8112,13 @@ form.t-actions .t-input {
 }
 .t-callout:hover {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.t-callout-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 13px;
 }
 .t-placements {
   list-style: none;
@@ -8199,7 +8253,7 @@ a.t-cell:hover {
 }
 .t-standings {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
   gap: 6px 20px;
   margin-bottom: 14px;
 }
@@ -8208,6 +8262,25 @@ a.t-cell:hover {
 }
 .t-standings tr[data-me] td {
   color: var(--accent-strong);
+}
+.t-standings-group {
+  min-width: 0;
+  overflow-x: auto;
+}
+@media (max-width: 600px) {
+  .t-standings .lb-table th,
+  .t-standings .lb-table td {
+    padding: 8px 6px;
+    letter-spacing: 0.04em;
+  }
+}
+.t-stage-progress {
+  font-family: var(--font-body, inherit);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  margin-left: 8px;
 }
 .t-rounds > summary {
   cursor: pointer;
@@ -8414,15 +8487,39 @@ a.t-cell:hover {
   margin: 0 0 8px;
 }
 .t-my-matches li {
+  margin-bottom: 6px;
+}
+.t-my-match {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: baseline;
-  padding: 8px 12px;
-  margin-bottom: 6px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 10px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-raised);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.15s;
+}
+.t-my-match:hover {
+  border-color: var(--accent);
+}
+.t-my-match-who {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.t-my-match-who .dim {
+  font-size: 12.5px;
+}
+.t-my-match-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 13px;
 }
 .nav-count {
   display: inline-grid;
@@ -8444,6 +8541,14 @@ a.t-cell:hover {
   list-style: none;
   padding: 0;
   margin: 0;
+}
+/* The meta wraps under the name rather than squeezing it. */
+.t-history li {
+  flex-wrap: wrap;
+  column-gap: 10px;
+}
+.t-history li .dim {
+  font-size: 12.5px;
 }
 @media (max-width: 680px) {
   .t-versus {
@@ -8526,4 +8631,127 @@ a.t-cell:hover {
   text-transform: none;
   letter-spacing: 0;
   opacity: 0.7;
+}
+
+/* The header's way to your open tournament matches: a pill like "Your
+   match", down to the icon and count on phones. */
+.t-matches-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.t-matches-link .nav-count {
+  margin-left: 0;
+}
+@media (max-width: 600px) {
+  .t-matches-word {
+    display: none;
+  }
+}
+.t-facts {
+  list-style: none;
+  margin: 6px 0 8px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 13px;
+  color: var(--text);
+}
+.t-facts li::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+.t-entry {
+  font-weight: 600;
+  color: var(--good-soft);
+}
+.t-entry.waitlisted {
+  color: var(--warn);
+}
+.t-replay-hint {
+  margin: 0 0 12px;
+}
+
+.t-btn-sm {
+  padding: 5px 10px;
+  font-size: 11.5px;
+}
+.t-extend-quick {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+/* Locked settings (a running tournament's format) read as fixed. */
+.t-input:disabled {
+  cursor: not-allowed;
+}
+.t-check:has(input:disabled) {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+/* Wide director tables scroll sideways on a phone rather than hiding their
+   last columns (the players table's Remove). */
+@media (max-width: 680px) {
+  .t-entries {
+    display: block;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+}
+
+/* A director's decision waiting to be confirmed, and the report form's
+   missing-replay note: inline panels in place of browser dialogs. */
+.t-decision,
+.t-nudge {
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--warn) 7%, transparent);
+}
+.t-decision p,
+.t-nudge p {
+  margin: 0 0 8px;
+}
+.t-decision .t-actions,
+.t-nudge .t-actions {
+  margin-top: 4px;
+}
+.t-decision-what {
+  font-weight: 600;
+}
+.t-undone {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.t-undone li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+}
+.t-undone-result {
+  margin-left: auto;
+  color: var(--text-dim);
+}
+.t-warning {
+  color: var(--warn);
+  font-size: 13px;
+}
+.t-warning::before {
+  content: '⚠ ';
 }

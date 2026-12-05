@@ -292,7 +292,8 @@ function TournamentHistory({ steamId }: { steamId: string }) {
             </Link>
             <span className="dim">
               {r.players} players
-              {r.finishedAt && ` · ${new Date(r.finishedAt).toLocaleDateString()}`}
+              {r.finishedAt &&
+                ` · ${new Date(r.finishedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`}
             </span>
           </li>
         ))}

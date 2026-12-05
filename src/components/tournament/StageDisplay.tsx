@@ -5,6 +5,7 @@
 
 import { Link } from '@tanstack/react-router';
 import { FORMAT_LABEL, roundLabel } from '../../lib/tournament/labels';
+import { defaultSwissRounds } from '../../lib/tournament/swiss';
 import type { MatchView, PlayerRef, StageView } from '../../lib/tournament/views';
 
 interface Props {
@@ -17,11 +18,13 @@ interface Props {
 
 export function StageDisplay({ slug, stage, multi, players, meId }: Props) {
   const elimination = stage.format === 'single' || stage.format === 'double';
+  const progress = stage.format === 'swiss' && stage.status === 'active' ? swissProgress(stage) : null;
   return (
     <section className="t-section">
       <h2>
         {multi ? `Stage ${stage.stageNo}: ` : ''}
         {FORMAT_LABEL[stage.format]}
+        {progress && <span className="dim t-stage-progress">{progress}</span>}
       </h2>
       {elimination ? (
         <Bracket slug={slug} stage={stage} meId={meId} />
@@ -33,6 +36,14 @@ export function StageDisplay({ slug, stage, multi, players, meId }: Props) {
       )}
     </section>
   );
+}
+
+// "Round 2 of 3": the latest round paired, out of the stage's rounds.
+function swissProgress(stage: StageView): string | null {
+  const current = Math.max(0, ...stage.matches.map((m) => m.round));
+  if (current === 0) return null;
+  const total = stage.settings.swissRounds ?? defaultSwissRounds(stage.seeds?.length ?? 0);
+  return `Round ${current} of ${total}`;
 }
 
 const SIDES: { side: string; title: string }[] = [

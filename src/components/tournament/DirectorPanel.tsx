@@ -40,37 +40,79 @@ function describe(d: DirectorDecision, a: PlayerRef | null, b: PlayerRef | null)
   }
 }
 
-export function previewText(
-  d: DirectorDecision,
-  a: PlayerRef | null,
-  b: PlayerRef | null,
-  p: DecisionPreview,
-): string {
-  const lines = [describe(d, a, b)];
-  if (p.undone.length) {
-    lines.push(
-      '',
-      `This also undoes ${p.undone.length} later match${p.undone.length === 1 ? '' : 'es'}, reversing any ratings:`,
-      ...p.undone.map((u) => `• ${u.label}: ${u.a?.name ?? '?'} vs ${u.b?.name ?? '?'} (${resultOf(u)})`),
-    );
-  }
-  if (p.warnings.length) lines.push('', ...p.warnings.map((w) => `⚠ ${w}`));
-  lines.push('', 'Go ahead?');
-  return lines.join('\n');
-}
+const CONFIRM_LABEL = (d: DirectorDecision, a: PlayerRef | null, b: PlayerRef | null): string =>
+  d.kind === 'walkover'
+    ? `Give ${(d.winner === 'a' ? a : b)?.name} the win`
+    : d.kind === 'double-dq'
+      ? 'Disqualify both'
+      : d.kind === 'replay'
+        ? 'Send it back'
+        : 'Save the result';
 
-// Previews the decision, asks, and applies it. False when the director
-// backed out.
-export async function decideWithPreview(
-  matchId: string,
-  d: DirectorDecision,
-  a: PlayerRef | null,
-  b: PlayerRef | null,
-): Promise<boolean> {
-  const preview = await tournamentPreviewDecision({ data: { matchId, decision: d } });
-  if (!window.confirm(previewText(d, a, b, preview))) return false;
-  await tournamentDecide({ data: { matchId, decision: d } });
-  return true;
+// A decision waiting on the director's say-so: what it does, the later
+// matches it undoes, and any warnings. Shown in place of the controls.
+export function DecisionConfirm({
+  decision,
+  preview,
+  a,
+  b,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  decision: DirectorDecision;
+  preview: DecisionPreview;
+  a: PlayerRef | null;
+  b: PlayerRef | null;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const n = preview.undone.length;
+  return (
+    <div className="t-decision" role="group" aria-label="Confirm the decision">
+      <p className="t-decision-what">{describe(decision, a, b)}</p>
+      {n > 0 ? (
+        <>
+          <p>
+            This also undoes {n} later match{n === 1 ? '' : 'es'} and reverses {n === 1 ? 'its' : 'their'}{' '}
+            ratings:
+          </p>
+          <ul className="t-undone">
+            {preview.undone.map((u) => (
+              <li key={u.matchId}>
+                <span className="dim">{u.label}</span>
+                <span>
+                  {u.a?.name ?? '?'} vs {u.b?.name ?? '?'}
+                </span>
+                <span className="t-undone-result">{resultOf(u)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="dim">No other match is affected.</p>
+      )}
+      {preview.warnings.map((w) => (
+        <p key={w} className="t-warning">
+          {w}
+        </p>
+      ))}
+      <div className="t-actions">
+        <button
+          type="button"
+          className={`btn ${decision.kind === 'double-dq' || n > 0 ? 'danger' : 'primary'}`}
+          disabled={busy}
+          onClick={onConfirm}
+        >
+          {CONFIRM_LABEL(decision, a, b)}
+        </button>
+        <button type="button" className="linkish" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
 }
 
 interface Props {
@@ -105,18 +147,49 @@ export function DirectorActions({
     setUntil(toLocalInput(deadline));
   }
 
-  const go = async (fn: () => Promise<unknown>) => {
+  const [pending, setPending] = useState<{ decision: DirectorDecision; preview: DecisionPreview } | null>(
+    null,
+  );
+
+  const go = async (fn: () => Promise<unknown>, refresh = true) => {
     setBusy(true);
     setError(null);
     try {
-      if ((await fn()) !== false) await after();
+      await fn();
+      if (refresh) await after();
     } catch (e) {
       setError(errorText(e));
     } finally {
       setBusy(false);
     }
   };
-  const decide = (d: DirectorDecision) => go(() => decideWithPreview(matchId, d, a, b));
+  // Every decision is previewed first; the confirm panel then applies it.
+  const decide = (decision: DirectorDecision) =>
+    go(async () => {
+      const preview = await tournamentPreviewDecision({ data: { matchId, decision } });
+      setPending({ decision, preview });
+    }, false);
+
+  if (pending) {
+    return (
+      <div className="t-director">
+        <DecisionConfirm
+          {...pending}
+          a={a}
+          b={b}
+          busy={busy}
+          onCancel={() => setPending(null)}
+          onConfirm={() =>
+            void go(async () => {
+              await tournamentDecide({ data: { matchId, decision: pending.decision } });
+              setPending(null);
+            })
+          }
+        />
+        {error && <p className="t-error">{error}</p>}
+      </div>
+    );
+  }
 
   return (
     <div className="t-director">
@@ -124,7 +197,7 @@ export function DirectorActions({
         <div className="t-actions">
           <button
             type="button"
-            className="btn"
+            className="btn t-btn-sm"
             disabled={busy}
             onClick={() => void decide({ kind: 'walkover', winner: 'a' })}
           >
@@ -132,7 +205,7 @@ export function DirectorActions({
           </button>
           <button
             type="button"
-            className="btn"
+            className="btn t-btn-sm"
             disabled={busy}
             onClick={() => void decide({ kind: 'walkover', winner: 'b' })}
           >
@@ -140,7 +213,7 @@ export function DirectorActions({
           </button>
           <button
             type="button"
-            className="btn danger"
+            className="btn danger t-btn-sm"
             disabled={busy}
             onClick={() => void decide({ kind: 'double-dq' })}
           >
@@ -149,7 +222,7 @@ export function DirectorActions({
           {played && (
             <button
               type="button"
-              className="btn"
+              className="btn t-btn-sm"
               disabled={busy}
               onClick={() => void decide({ kind: 'replay' })}
             >
@@ -166,8 +239,30 @@ export function DirectorActions({
             void go(() => tournamentExtend({ data: { matchId, until: fromLocalInput(until) } }));
           }}
         >
+          <span className="t-extend-quick">
+            <span className="dim">More time:</span>
+            {[1, 2].map((days) => (
+              <button
+                key={days}
+                type="button"
+                className="btn t-btn-sm"
+                disabled={busy}
+                onClick={() => {
+                  // From the deadline, or from now if it has passed.
+                  const base = Math.max(Date.now(), deadline ? new Date(deadline).getTime() : 0);
+                  void go(() =>
+                    tournamentExtend({
+                      data: { matchId, until: new Date(base + days * 86_400_000).toISOString() },
+                    }),
+                  );
+                }}
+              >
+                +{days} day{days === 1 ? '' : 's'}
+              </button>
+            ))}
+          </span>
           <label className="t-field">
-            <span>Deadline for this match</span>
+            <span>Or set the deadline</span>
             <input
               className="t-input"
               type="datetime-local"
@@ -175,8 +270,12 @@ export function DirectorActions({
               onChange={(e) => setUntil(e.target.value)}
             />
           </label>
-          <button type="submit" className="btn" disabled={busy || !until || until === toLocalInput(deadline)}>
-            Extend
+          <button
+            type="submit"
+            className="btn t-btn-sm"
+            disabled={busy || !until || until === toLocalInput(deadline)}
+          >
+            Set
           </button>
           {extended && (
             <button

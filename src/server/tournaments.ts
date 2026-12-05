@@ -69,6 +69,7 @@ export interface TournamentRow {
   checkin_enabled: boolean;
   checkin_opens_at: Date | null;
   checkin_closes_at: Date | null;
+  finished_at: Date | null;
 }
 
 interface StageRow {
@@ -882,6 +883,7 @@ export async function listTournaments(
     status: r.status,
     host: toRef({ ...r, id: r.host_id }),
     startsAt: r.starts_at?.toISOString() ?? null,
+    finishedAt: r.finished_at?.toISOString() ?? null,
     players: r.players,
     signupCap: r.signup_cap,
     formats: r.formats ?? [],
@@ -1055,6 +1057,7 @@ export async function loadTournament(id: string, me: Me | null): Promise<Tournam
     status: t.status,
     host: toRef({ ...t, id: t.host_id }),
     startsAt: t.starts_at?.toISOString() ?? null,
+    finishedAt: t.finished_at?.toISOString() ?? null,
     players: entries.filter((e) => e.status === 'registered').length,
     signupCap: t.signup_cap,
     formats: stageRows.map((s) => s.format),
@@ -1102,7 +1105,7 @@ function finalPlaces(
 // count.
 export async function playerHistory(playerId: string): Promise<TournamentHistoryRow[]> {
   const db = sql();
-  const ts = await db<(TournamentRow & { finished_at: Date | null; players: number })[]>`
+  const ts = await db<(TournamentRow & { players: number })[]>`
     select t.*, (select count(*)::int from tournament_entries x
                   where x.tournament_id = t.id and x.status in ('registered', 'removed')) as players
     from tournaments t join tournament_entries e on e.tournament_id = t.id

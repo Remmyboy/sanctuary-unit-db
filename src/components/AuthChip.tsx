@@ -48,14 +48,20 @@ export function AuthChip() {
           Your match
         </Link>
       )}
-      {(me.isHost || me.isAdmin || me.tournamentMatches > 0) && (
-        <Link to="/tournaments" className="navlink" activeProps={{ className: 'navlink active' }}>
-          Tournaments
-          {me.tournamentMatches > 0 && (
-            <span className="nav-count" title="Your open tournament matches">
-              {me.tournamentMatches}
-            </span>
-          )}
+      {/* Tournaments is in the main nav; this is the way to your own
+          matches, like "Your match" for the ladder. */}
+      {me.tournamentMatches > 0 && (
+        <Link
+          to="/tournaments"
+          className="match-link t-matches-link"
+          title="Your open tournament matches"
+          aria-label={`${me.tournamentMatches} open tournament match${me.tournamentMatches === 1 ? '' : 'es'}`}
+        >
+          <svg viewBox="0 0 16 16" width={13} height={13} aria-hidden="true" fill="currentColor">
+            <path d="M4 1h8v1.5h2.5V5a3 3 0 0 1-3 3h-.1A4 4 0 0 1 8.8 10.4V12H11v2H5v-2h2.2v-1.6A4 4 0 0 1 4.6 8h-.1a3 3 0 0 1-3-3V2.5H4V1Zm0 3H3v1a1.5 1.5 0 0 0 1 1.4V4Zm8 0v2.4A1.5 1.5 0 0 0 13 5V4h-1Z" />
+          </svg>
+          <span className="t-matches-word">Matches</span>
+          <span className="nav-count">{me.tournamentMatches}</span>
         </Link>
       )}
       {me.isAdmin && (

@@ -21,6 +21,7 @@ export interface TournamentSummary {
   status: TournamentStatus;
   host: PlayerRef;
   startsAt: string | null;
+  finishedAt: string | null;
   players: number; // registered (or playing)
   signupCap: number | null;
   formats: StageFormat[];

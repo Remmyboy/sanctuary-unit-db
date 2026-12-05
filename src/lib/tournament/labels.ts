@@ -92,14 +92,25 @@ export const formatIn = (iso: string, timeZone: string): string => {
   }
 };
 
-// "in 3h 20m", "in 2d 4h", "5h ago".
+// "in 3h 20m", "in 2d 4h", "in 2 days", "5h ago", "just now". Two units at
+// most, and a zero second unit is dropped.
 export function fromNow(iso: string, now = Date.now()): string {
   const ms = new Date(iso).getTime() - now;
   const mins = Math.round(Math.abs(ms) / 60_000);
+  if (mins < 1) return 'just now';
   const d = Math.floor(mins / 1440);
   const h = Math.floor((mins % 1440) / 60);
   const m = mins % 60;
-  const span = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+  const span =
+    d > 0
+      ? h > 0 && d < 3
+        ? `${d}d ${h}h`
+        : `${d} day${d === 1 ? '' : 's'}`
+      : h > 0
+        ? m > 0
+          ? `${h}h ${m}m`
+          : `${h}h`
+        : `${m}m`;
   return ms >= 0 ? `in ${span}` : `${span} ago`;
 }
 

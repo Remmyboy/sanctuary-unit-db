@@ -10,17 +10,18 @@ import { StageDisplay } from '../components/tournament/StageDisplay';
 import { loadMe } from '../lib/auth';
 import { signInHref } from '../lib/return-to';
 import { cleanDoc, docText } from '../lib/tournament/rich-doc';
-import { FORMAT_LABEL, MATCH_STATE_LABEL, STATUS_LABEL, formatWhen } from '../lib/tournament/labels';
+import { FORMAT_LABEL, STATUS_LABEL, formatWhen, fromNow, isPast } from '../lib/tournament/labels';
 import { errorText } from '../lib/tournament/upload';
 import {
   tournamentCheckIn,
   tournamentGet,
+  tournamentMyMatches,
   tournamentProfile,
   tournamentSignUp,
   tournamentWithdraw,
 } from '../server/tournament-fns';
 import type { Me } from '../lib/ladder-types';
-import type { PlayerRef, TournamentView } from '../lib/tournament/views';
+import type { MatchView, MyMatchView, PlayerRef, TournamentView } from '../lib/tournament/views';
 
 export const Route = createFileRoute('/tournaments_/$slug')({
   ssr: false,
@@ -47,9 +48,19 @@ function TournamentPage() {
   const { slug } = Route.useParams();
   const [t, setT] = useState<TournamentView | null>(initial);
   const [me, setMe] = useState<Me | null>(null);
+  // What each of the viewer's open matches is waiting on (a time offer to
+  // answer, a report to confirm): the public view doesn't carry that.
+  const [waiting, setWaiting] = useState<Map<string, MyMatchView['waitingOnMe']>>(new Map());
 
   useEffect(() => {
-    void loadMe().then(setMe);
+    void loadMe().then((m) => {
+      setMe(m);
+      if (m && m.tournamentMatches > 0) {
+        tournamentMyMatches()
+          .then((rows) => setWaiting(new Map(rows.map((r) => [r.matchId, r.waitingOnMe]))))
+          .catch(() => {});
+      }
+    });
   }, []);
   // A new loader result (another slug) replaces what's shown.
   const [shown, setShown] = useState(initial);
@@ -79,16 +90,17 @@ function TournamentPage() {
   const doc = cleanDoc(t.description);
   const refs = new Map<string, PlayerRef>(t.entries.map((e) => [e.player.id, e.player]));
   const meId = me?.playerId ?? null;
-  const myMatch = meId
+  const myMatches = meId
     ? t.stages
         .flatMap((s) => s.matches)
-        .find(
+        .filter(
           (m) =>
             ['ready', 'reported', 'disputed'].includes(m.state) && (m.a?.id === meId || m.b?.id === meId),
         )
-    : undefined;
+        .sort((x, y) => (x.deadline ?? '~').localeCompare(y.deadline ?? '~'))
+    : [];
   const playing = t.entries.filter((e) => e.status === 'registered');
-  const waiting = t.entries.filter((e) => e.status === 'waitlisted');
+  const waitlist = t.entries.filter((e) => e.status === 'waitlisted');
 
   return (
     <main className="t-page">
@@ -102,8 +114,19 @@ function TournamentPage() {
           <h1 className="t-title">{t.title}</h1>
           <p className="dim">
             {t.formats.map((f) => FORMAT_LABEL[f]).join(' → ')} · hosted by {t.host.name}
-            {t.startsAt && <> · starts {formatWhen(t.startsAt)}</>}
+            {t.status === 'finished' && t.finishedAt ? (
+              <> · finished {formatWhen(t.finishedAt)}</>
+            ) : (
+              t.startsAt && (
+                <>
+                  {' '}
+                  · {t.status === 'active' || isPast(t.startsAt) ? 'started' : 'starts'}{' '}
+                  {formatWhen(t.startsAt)}
+                </>
+              )
+            )}
           </p>
+          <SignupFacts t={t} />
           {t.streamUrl && (
             <a href={t.streamUrl} target="_blank" rel="noreferrer" className="linkish">
               Watch the stream ↗
@@ -120,16 +143,12 @@ function TournamentPage() {
         </div>
       </header>
 
-      {myMatch && (
-        <Link
-          to="/tournaments/$slug/match/$matchId"
-          params={{ slug: t.slug, matchId: myMatch.id }}
-          className="t-callout"
-        >
-          <strong>Your match:</strong> vs {(myMatch.a?.id === meId ? myMatch.b : myMatch.a)?.name} ·{' '}
-          {MATCH_STATE_LABEL[myMatch.state]}
-          {myMatch.deadline && <> · deadline {formatWhen(myMatch.deadline)}</>} →
-        </Link>
+      {myMatches.length > 0 && (
+        <div className="t-callouts">
+          {myMatches.map((m) => (
+            <MyMatchCallout key={m.id} slug={t.slug} m={m} meId={meId!} waiting={waiting.get(m.id) ?? null} />
+          ))}
+        </div>
       )}
 
       {t.placements.length > 0 && (
@@ -186,11 +205,90 @@ function TournamentPage() {
             ))}
           </ol>
         )}
-        {waiting.length > 0 && (
-          <p className="hint">Waitlist: {waiting.map((e) => e.player.name).join(', ')}</p>
+        {waitlist.length > 0 && (
+          <p className="hint">Waitlist: {waitlist.map((e) => e.player.name).join(', ')}</p>
         )}
       </section>
     </main>
+  );
+}
+
+// One of the viewer's open matches: who, what's next, and the deadline.
+function MyMatchCallout({
+  slug,
+  m,
+  meId,
+  waiting,
+}: {
+  slug: string;
+  m: MatchView;
+  meId: string;
+  waiting: MyMatchView['waitingOnMe'];
+}) {
+  const opponent = m.a?.id === meId ? m.b : m.a;
+  const next =
+    waiting === 'schedule'
+      ? `Answer ${opponent?.name ?? 'your opponent'}’s time offer`
+      : waiting === 'confirm'
+        ? 'Confirm the reported result'
+        : waiting === 'report'
+          ? 'Report the result'
+          : m.state === 'reported'
+            ? 'Result reported: waiting for your opponent'
+            : m.state === 'disputed'
+              ? 'Disputed: the director decides'
+              : m.scheduledAt
+                ? `Playing ${formatWhen(m.scheduledAt)}`
+                : 'Arrange a time with your opponent';
+  return (
+    <Link to="/tournaments/$slug/match/$matchId" params={{ slug, matchId: m.id }} className="t-callout">
+      <span>
+        <strong>Your match</strong> vs {opponent?.name ?? 'TBD'}
+      </span>
+      <span className="t-callout-meta">
+        <span className={waiting ? 'badge warn' : undefined}>{next}</span>
+        {m.deadline && (
+          <span className={isPast(m.deadline) ? 't-overdue' : 'dim'}>
+            {isPast(m.deadline) ? 'Deadline passed ' : 'Deadline '}
+            {fromNow(m.deadline)}
+          </span>
+        )}
+        <span aria-hidden="true">→</span>
+      </span>
+    </Link>
+  );
+}
+
+// While signups are open: places left and when check-in runs.
+function SignupFacts({ t }: { t: TournamentView }) {
+  if (t.status !== 'signups' && t.status !== 'checkin') return null;
+  const facts: string[] = [];
+  if (t.signupCap !== null) {
+    const left = t.signupCap - t.players;
+    facts.push(
+      left > 0
+        ? `${left} of ${t.signupCap} place${t.signupCap === 1 ? '' : 's'} left`
+        : 'Full: new signups join the waitlist',
+    );
+  }
+  if (t.checkinEnabled && t.checkinOpensAt && t.checkinClosesAt) {
+    const closes = new Date(t.checkinClosesAt).toLocaleTimeString(undefined, {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    facts.push(
+      t.status === 'checkin'
+        ? `Check-in is open until ${closes}: players who don't check in are dropped`
+        : `Check in between ${formatWhen(t.checkinOpensAt)} and ${closes} to keep your place`,
+    );
+  }
+  if (facts.length === 0) return null;
+  return (
+    <ul className="t-facts">
+      {facts.map((f) => (
+        <li key={f}>{f}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -243,8 +341,8 @@ function SignupPanel({
       )}
       {inIt && (
         <>
-          <span className="dim">
-            {mine?.entry === 'waitlisted' ? "You're on the waitlist." : "You're signed up."}
+          <span className={mine?.entry === 'waitlisted' ? 't-entry waitlisted' : 't-entry'}>
+            {mine?.entry === 'waitlisted' ? "You're on the waitlist" : "✓ You're signed up"}
           </span>
           {t.status === 'checkin' &&
             (mine?.checkedIn ? (

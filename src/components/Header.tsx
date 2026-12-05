@@ -35,6 +35,7 @@ const NAV = [
       ['/play', 'Play'],
       ['/lobbies', 'Lobbies'],
       ['/ladder', 'Ladder'],
+      ['/tournaments', 'Tournaments'],
       ['/replays', 'Replays'],
       ['/live', 'Live'],
     ],
