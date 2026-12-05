@@ -85,7 +85,7 @@ export const MODS: Mod[] = [
   {
     id: 'SanctuaryHud',
     name: 'SanctuaryDB HUD',
-    version: '0.21.0',
+    version: '0.22.1',
     tagline:
       'A mini-map, a proper economy readout, reclaim values, build timers, alerts and post-match stats.',
     features: [
@@ -135,7 +135,7 @@ export const MODS: Mod[] = [
       },
       {
         title: 'Stats on the unit card',
-        text: 'Speed, damage per second and range for the selected unit, or for the build option under your mouse, with a balance mod’s numbers when one is on.',
+        text: 'Speed, damage per second and range for the selected unit, or for the build option under your mouse, with a balance mod’s numbers when one is on. Hover a build option to see what it will drain each second and how much build power your builders bring.',
       },
       {
         title: 'Your engineers’ queue',
@@ -155,7 +155,7 @@ export const MODS: Mod[] = [
   {
     id: 'EcoManager',
     name: 'Eco Manager',
-    version: '0.9.3',
+    version: '0.9.4',
     tagline: 'See what’s eating your economy, and upgrade extractors without babysitting them.',
     features: [
       {
@@ -183,7 +183,7 @@ export const MODS: Mod[] = [
   {
     id: 'IdleEngineers',
     name: 'Idle Engineers',
-    version: '0.7.3',
+    version: '0.7.4',
     tagline: 'Never lose track of an engineer or factory with nothing to do.',
     features: [
       {
@@ -203,7 +203,7 @@ export const MODS: Mod[] = [
   {
     id: 'BuildHotkeys',
     name: 'Build Hotkeys',
-    version: '0.6.1',
+    version: '0.7.0',
     tagline:
       'One key per kind of unit, the same on every faction, and the game’s own keys wherever you want them.',
     features: [
@@ -239,13 +239,17 @@ export const MODS: Mod[] = [
         title: 'Extractors snap at any zoom',
         text: 'Place one near a deposit and it snaps on, even zoomed right out. No more pixel-hunting.',
       },
+      {
+        title: 'Build Spacing on any key',
+        text: 'With Build Spacing installed, move its spacing off Shift + scroll to Ctrl or Alt, or step it a tile at a time with your mouse’s side buttons.',
+      },
     ],
     keys: 'Every key can be rebound',
   },
   {
     id: 'BuildSpacing',
     name: 'Build Spacing',
-    version: '0.2.1',
+    version: '0.3.0',
     tagline: 'Drag out a line of buildings with gaps between them, as wide as you like.',
     features: [
       {
@@ -264,8 +268,12 @@ export const MODS: Mod[] = [
         title: 'Only your game',
         text: 'It changes where your own buildings go and nothing else, so nobody else in the lobby needs it.',
       },
+      {
+        title: 'Your keys, if you prefer',
+        text: 'Add Build Hotkeys and the spacing can live on Ctrl or Alt + scroll instead, or on your mouse’s side buttons.',
+      },
     ],
-    keys: 'Shift + scroll while placing a building',
+    keys: 'Shift + scroll while placing a building, or your own keys with Build Hotkeys',
   },
   {
     id: 'LadderReporter',
