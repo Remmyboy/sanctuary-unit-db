@@ -14,6 +14,7 @@ import {
   directorCanEditEntries,
   isBestOf,
   playersCanSignUp,
+  signupsOpen,
   promotions,
   scoreSeries,
   signupStatus,
@@ -66,6 +67,7 @@ export interface TournamentRow {
   stream_url: string | null;
   starts_at: Date | null;
   signup_cap: number | null;
+  signups_close_at: Date | null;
   checkin_enabled: boolean;
   checkin_opens_at: Date | null;
   checkin_closes_at: Date | null;
@@ -407,6 +409,7 @@ export interface TournamentDetails {
   streamUrl: string | null;
   startsAt: Date | null;
   signupCap: number | null;
+  signupsCloseAt: Date | null;
   checkinEnabled: boolean;
   checkinOpensAt: Date | null;
   checkinClosesAt: Date | null;
@@ -463,7 +466,7 @@ export async function updateDetails(me: Me, id: string, d: TournamentDetails): P
     await tx`
       update tournaments set title = ${d.title}, description = ${description === null ? null : tx.json(description as never)},
         stream_url = ${d.streamUrl}, starts_at = ${d.startsAt}, signup_cap = ${d.signupCap},
-        checkin_enabled = ${d.checkinEnabled}, checkin_opens_at = ${d.checkinOpensAt},
+        signups_close_at = ${d.signupsCloseAt}, checkin_enabled = ${d.checkinEnabled}, checkin_opens_at = ${d.checkinOpensAt},
         checkin_closes_at = ${d.checkinClosesAt}, updated_at = now()
       where id = ${id}`;
     // Raising the cap frees places for the waitlist.
@@ -732,7 +735,7 @@ async function promoteWaitlist(tx: Tx, t: TournamentRow): Promise<void> {
 
 export async function signUp(me: Me, id: string): Promise<EntryStatus> {
   return withTournament(id, async (tx, t) => {
-    if (!playersCanSignUp(t.status)) throw new Error('Signups are closed.');
+    if (!signupsOpen(t.status, t.signups_close_at)) throw new Error('Signups are closed.');
     const [profile] = await tx<{ discord_handle: string | null; timezone: string | null }[]>`
       select discord_handle, timezone from players where id = ${me.playerId}`;
     if (!profile?.discord_handle || !profile.timezone) {
@@ -886,6 +889,7 @@ export async function listTournaments(
     finishedAt: r.finished_at?.toISOString() ?? null,
     players: r.players,
     signupCap: r.signup_cap,
+    signupsCloseAt: r.signups_close_at?.toISOString() ?? null,
     formats: r.formats ?? [],
   }));
 }
@@ -1042,7 +1046,7 @@ export async function loadTournament(id: string, me: Me | null): Promise<Tournam
       entry: entry?.status ?? null,
       checkedIn: entry?.checked_in_at != null,
       canSignUp:
-        playersCanSignUp(t.status) &&
+        signupsOpen(t.status, t.signups_close_at) &&
         entry?.status !== 'registered' &&
         entry?.status !== 'waitlisted' &&
         entry?.status !== 'removed',
@@ -1060,6 +1064,7 @@ export async function loadTournament(id: string, me: Me | null): Promise<Tournam
     finishedAt: t.finished_at?.toISOString() ?? null,
     players: entries.filter((e) => e.status === 'registered').length,
     signupCap: t.signup_cap,
+    signupsCloseAt: t.signups_close_at?.toISOString() ?? null,
     formats: stageRows.map((s) => s.format),
     description: t.description,
     bannerUrl: t.banner_key ? `/api/${t.banner_key}` : null, // served by api.tournament-images

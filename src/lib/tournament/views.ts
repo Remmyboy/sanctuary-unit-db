@@ -24,6 +24,7 @@ export interface TournamentSummary {
   finishedAt: string | null;
   players: number; // registered (or playing)
   signupCap: number | null;
+  signupsCloseAt: string | null; // new signups stop here; null = open until the status moves on
   formats: StageFormat[];
 }
 

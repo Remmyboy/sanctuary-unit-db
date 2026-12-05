@@ -10,7 +10,7 @@ import { StageDisplay } from '../components/tournament/StageDisplay';
 import { loadMe } from '../lib/auth';
 import { signInHref } from '../lib/return-to';
 import { cleanDoc, docText } from '../lib/tournament/rich-doc';
-import { FORMAT_LABEL, STATUS_LABEL, formatWhen, fromNow, isPast } from '../lib/tournament/labels';
+import { FORMAT_LABEL, formatWhen, fromNow, isPast, statusLabel } from '../lib/tournament/labels';
 import { errorText } from '../lib/tournament/upload';
 import {
   tournamentCheckIn,
@@ -110,7 +110,7 @@ function TournamentPage() {
       {t.bannerUrl && <img className="t-banner" src={t.bannerUrl} alt="" />}
       <header className="t-head">
         <div>
-          <span className={`t-status t-status-${t.status}`}>{STATUS_LABEL[t.status]}</span>
+          <span className={`t-status t-status-${t.status}`}>{statusLabel(t)}</span>
           <h1 className="t-title">{t.title}</h1>
           <p className="dim">
             {t.formats.map((f) => FORMAT_LABEL[f]).join(' → ')} · hosted by {t.host.name}
@@ -263,7 +263,15 @@ function MyMatchCallout({
 function SignupFacts({ t }: { t: TournamentView }) {
   if (t.status !== 'signups' && t.status !== 'checkin') return null;
   const facts: string[] = [];
-  if (t.signupCap !== null) {
+  const cutoffPassed = t.signupsCloseAt !== null && isPast(t.signupsCloseAt);
+  if (t.signupsCloseAt !== null) {
+    facts.push(
+      cutoffPassed
+        ? 'Signups have closed'
+        : `Signups close ${formatWhen(t.signupsCloseAt)} (${fromNow(t.signupsCloseAt)})`,
+    );
+  }
+  if (t.signupCap !== null && !cutoffPassed) {
     const left = t.signupCap - t.players;
     facts.push(
       left > 0
@@ -316,6 +324,7 @@ function SignupPanel({
 
   if (!open) return null;
   if (!me) {
+    if (t.signupsCloseAt !== null && isPast(t.signupsCloseAt)) return null;
     return (
       <a className="steam-signin" href={signInHref()}>
         Sign in through Steam to sign up

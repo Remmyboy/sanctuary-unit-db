@@ -10,12 +10,12 @@ import { RichEditor } from '../components/tournament/RichEditor';
 import {
   FORMAT_LABEL,
   ENTRY_LABEL,
-  STATUS_LABEL,
   formatWhen,
   fromLocalInput,
   fromNow,
   isPast,
   roundLabel,
+  statusLabel,
   toLocalInput,
 } from '../lib/tournament/labels';
 import { STAGE_FORMATS, stageRounds, type StageFormat, type StageSettings } from '../lib/tournament/stage';
@@ -245,9 +245,13 @@ function StatusBar({ t, reload }: { t: TournamentView; reload: () => Promise<voi
   return (
     <header className="t-head t-statusbar">
       <div>
-        <span className={`t-status t-status-${t.status}`}>{STATUS_LABEL[t.status]}</span>
+        <span className={`t-status t-status-${t.status}`}>{statusLabel(t)}</span>
         <h1 className="t-title">{t.title}</h1>
-        <p className="hint">{NEXT_HINT[t.status]}</p>
+        <p className="hint">
+          {t.status === 'signups' && t.signupsCloseAt !== null && isPast(t.signupsCloseAt)
+            ? 'Signups have closed. Open check-in or move to seeding when you’re ready.'
+            : NEXT_HINT[t.status]}
+        </p>
         {t.status !== 'draft' && (
           <p className="t-share">
             <code>{shareUrl}</code>
@@ -367,6 +371,7 @@ function DetailsSection({ t, reload }: { t: TournamentView; reload: () => Promis
   const [streamUrl, setStreamUrl] = useState(t.streamUrl ?? '');
   const [startsAt, setStartsAt] = useState(toLocalInput(t.startsAt));
   const [cap, setCap] = useState(t.signupCap === null ? '' : String(t.signupCap));
+  const [signupsCloseAt, setSignupsCloseAt] = useState(toLocalInput(t.signupsCloseAt));
   const [checkin, setCheckin] = useState(t.checkinEnabled);
   const [opensAt, setOpensAt] = useState(toLocalInput(t.checkinOpensAt));
   const [closesAt, setClosesAt] = useState(toLocalInput(t.checkinClosesAt));
@@ -384,6 +389,7 @@ function DetailsSection({ t, reload }: { t: TournamentView; reload: () => Promis
           streamUrl,
           startsAt: fromLocalInput(startsAt),
           signupCap: cap.trim() === '' ? null : Number(cap),
+          signupsCloseAt: fromLocalInput(signupsCloseAt),
           checkinEnabled: checkin,
           checkinOpensAt: checkin ? fromLocalInput(opensAt) : null,
           checkinClosesAt: checkin ? fromLocalInput(closesAt) : null,
@@ -429,6 +435,15 @@ function DetailsSection({ t, reload }: { t: TournamentView; reload: () => Promis
             value={cap}
             disabled={!['draft', 'signups', 'checkin'].includes(t.status)}
             onChange={(e) => setCap(e.target.value)}
+          />
+        </label>
+        <label className="t-field">
+          <span>Signups close (blank to leave open)</span>
+          <input
+            className="t-input"
+            type="datetime-local"
+            value={signupsCloseAt}
+            onChange={(e) => setSignupsCloseAt(e.target.value)}
           />
         </label>
         <label className="t-field t-wide">
