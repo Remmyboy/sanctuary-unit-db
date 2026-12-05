@@ -139,6 +139,7 @@ describe('a single-elimination tournament, start to finish', () => {
       streamUrl: null,
       startsAt: null,
       signupCap: 4,
+      signupsCloseAt: null,
       checkinEnabled: false,
       checkinOpensAt: null,
       checkinClosesAt: null,
@@ -253,6 +254,7 @@ describe('check-in', () => {
       streamUrl: null,
       startsAt: null,
       signupCap: 3,
+      signupsCloseAt: null,
       checkinEnabled: true,
       checkinOpensAt: soon,
       checkinClosesAt: new Date(soon.getTime() + 60 * 60 * 1000),
@@ -284,6 +286,51 @@ describe('check-in', () => {
       'dropped',
       'registered',
     ]);
+  }, 60_000);
+});
+
+describe('signup cutoff', () => {
+  it('stops new signups at the cutoff but still lets players withdraw and check in', async () => {
+    const host = await player({ host: true });
+    const { id } = await t.createTournament(host, 'Cutoff Cup');
+    const opens = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    await t.updateDetails(host, id, {
+      title: 'Cutoff Cup',
+      description: null,
+      streamUrl: null,
+      startsAt: null,
+      signupCap: 2,
+      signupsCloseAt: new Date(Date.now() + 60 * 60 * 1000),
+      checkinEnabled: true,
+      checkinOpensAt: opens,
+      checkinClosesAt: new Date(opens.getTime() + 60 * 60 * 1000),
+    });
+    await t.moveTournament(host, id, 'open-signups');
+    const [a, b, c, late] = await Promise.all([0, 1, 2, 3].map(() => player()));
+    for (const p of [a, b, c]) await t.signUp(p, id); // c waitlisted
+    expect((await t.loadTournament(id, late))!.me!.canSignUp).toBe(true);
+
+    // The cutoff passes (pretend the clock moved).
+    await pg.query(`update tournaments set signups_close_at = now() - interval '1 minute' where id = $1`, [
+      id,
+    ]);
+    const view = (await t.loadTournament(id, late))!;
+    expect(view.status).toBe('signups');
+    expect(view.me!.canSignUp).toBe(false);
+    await expect(t.signUp(late, id)).rejects.toThrow(/closed/);
+
+    // Withdrawing still works, and still promotes the waitlist.
+    await t.withdraw(b, id);
+    const after = (await t.loadTournament(id, host))!;
+    expect(after.entries.find((e) => e.player.id === c.playerId)!.status).toBe('registered');
+
+    // Check-in opens as usual, and signups stay shut during it.
+    await pg.query(`update tournaments set checkin_opens_at = now() - interval '1 second' where id = $1`, [
+      id,
+    ]);
+    expect((await t.loadTournament(id, null))!.status).toBe('checkin');
+    await t.checkIn(a, id);
+    await expect(t.signUp(late, id)).rejects.toThrow(/closed/);
   }, 60_000);
 });
 

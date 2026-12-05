@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { PageHead } from '../components/PageHead';
 import { loadMe } from '../lib/auth';
-import { FORMAT_LABEL, STATUS_LABEL, formatWhen, fromNow, isPast } from '../lib/tournament/labels';
+import { FORMAT_LABEL, formatWhen, fromNow, isPast, statusLabel } from '../lib/tournament/labels';
 import { errorText } from '../lib/tournament/upload';
 import { tournamentCreate, tournamentMyMatches, tournamentsList } from '../server/tournament-fns';
 import type { Me } from '../lib/ladder-types';
@@ -147,7 +147,7 @@ function TournamentList({ scope }: { scope: Scope }) {
         <div className="t-cards">
           {rows.map((t) => (
             <Link key={t.id} to="/tournaments/$slug" params={{ slug: t.slug }} className="t-card">
-              <span className={`t-status t-status-${t.status}`}>{STATUS_LABEL[t.status]}</span>
+              <span className={`t-status t-status-${t.status}`}>{statusLabel(t)}</span>
               <strong className="t-card-title">{t.title}</strong>
               <span className="dim">
                 {t.formats.map((f) => FORMAT_LABEL[f]).join(' → ')} · hosted by {t.host.name}

@@ -14,6 +14,13 @@ export const STATUS_LABEL: Record<TournamentStatus, string> = {
   cancelled: 'Cancelled',
 };
 
+// The status chip: "Signups open" turns to "Signups closed" once the cutoff
+// passes, while the director has yet to move the tournament on.
+export const statusLabel = (t: { status: TournamentStatus; signupsCloseAt: string | null }): string =>
+  t.status === 'signups' && t.signupsCloseAt !== null && isPast(t.signupsCloseAt)
+    ? 'Signups closed'
+    : STATUS_LABEL[t.status];
+
 export const ENTRY_LABEL: Record<EntryStatus, string> = {
   registered: 'In',
   waitlisted: 'Waitlist',

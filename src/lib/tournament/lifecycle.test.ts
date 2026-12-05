@@ -8,6 +8,7 @@ import {
   promotions,
   scoreSeries,
   signupStatus,
+  signupsOpen,
   slugify,
   type Entry,
 } from './lifecycle';
@@ -129,5 +130,19 @@ describe('scoreSeries', () => {
   it('only allows odd best-ofs up to 9', () => {
     expect([1, 3, 5, 7, 9].every(isBestOf)).toBe(true);
     expect([0, 2, 11, 3.5, '3'].some(isBestOf)).toBe(false);
+  });
+});
+
+describe('signupsOpen', () => {
+  const now = Date.parse('2026-12-05T12:00:00Z');
+  it('follows the status when there is no cutoff', () => {
+    expect(signupsOpen('signups', null, now)).toBe(true);
+    expect(signupsOpen('checkin', null, now)).toBe(true);
+    expect(signupsOpen('seeding', null, now)).toBe(false);
+  });
+  it('closes at the cutoff', () => {
+    expect(signupsOpen('signups', '2026-12-05T12:00:01Z', now)).toBe(true);
+    expect(signupsOpen('signups', '2026-12-05T12:00:00Z', now)).toBe(false);
+    expect(signupsOpen('checkin', new Date('2026-12-05T11:00:00Z'), now)).toBe(false);
   });
 });

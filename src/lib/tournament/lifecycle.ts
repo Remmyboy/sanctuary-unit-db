@@ -32,6 +32,14 @@ export const canDelete = (status: TournamentStatus): boolean => status === 'draf
 export const playersCanSignUp = (status: TournamentStatus): boolean =>
   status === 'signups' || status === 'checkin';
 
+// New signups also stop at the director's signup cutoff, if they set one.
+// Withdrawing and checking in still follow the status alone.
+export const signupsOpen = (
+  status: TournamentStatus,
+  closesAt: Date | string | null,
+  now: number = Date.now(),
+): boolean => playersCanSignUp(status) && (closesAt === null || now < new Date(closesAt).getTime());
+
 export const directorCanEditEntries = (status: TournamentStatus): boolean =>
   status === 'signups' || status === 'checkin' || status === 'seeding';
 

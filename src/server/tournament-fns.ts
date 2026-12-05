@@ -176,14 +176,23 @@ const detailsInput = (data: unknown): { id: string; details: TournamentDetails }
   if (checkinEnabled && (!checkinOpensAt || !checkinClosesAt || checkinClosesAt <= checkinOpensAt)) {
     throw new Error('Check-in needs an opening time and a later closing time.');
   }
+  const startsAt = optionalDate(d.startsAt, 'Start time');
+  const signupsCloseAt = optionalDate(d.signupsCloseAt, 'Signups closing');
+  if (signupsCloseAt && checkinEnabled && checkinOpensAt && signupsCloseAt > checkinOpensAt) {
+    throw new Error('Signups must close before check-in opens.');
+  }
+  if (signupsCloseAt && startsAt && signupsCloseAt > startsAt) {
+    throw new Error('Signups must close before the start time.');
+  }
   return {
     id: uuid(d.id),
     details: {
       title: text(d.title, 'Title', 3, 80),
       description,
       streamUrl,
-      startsAt: optionalDate(d.startsAt, 'Start time'),
+      startsAt,
       signupCap: optionalInt(d.signupCap, 'The player cap', 2, 1024) ?? null,
+      signupsCloseAt,
       checkinEnabled,
       checkinOpensAt,
       checkinClosesAt,
