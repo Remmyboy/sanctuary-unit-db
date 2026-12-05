@@ -10,6 +10,8 @@ import { loadMe } from '../lib/auth';
 import { MODES, isMode, type Mode } from '../lib/ladder-modes';
 import { setDisplayName } from '../server/auth-fns';
 import { profileGet } from '../server/match-fns';
+import { tournamentHistory } from '../server/tournament-fns';
+import type { TournamentHistoryRow } from '../lib/tournament/views';
 import type { Me, Profile } from '../lib/ladder-types';
 import { str } from '../lib/search';
 
@@ -148,6 +150,18 @@ function PlayerPage() {
             </div>
           );
         })}
+        {profile.tournament && profile.tournament.gamesPlayed > 0 && (
+          <div
+            className="rating-chip"
+            title="Tournament games: rated on their own, and part of the overall rating"
+          >
+            <div className="rk">Tournament</div>
+            <div className="lb-rating">{profile.tournament.rating}</div>
+            <div className="dim">
+              {profile.tournament.wins}W {profile.tournament.losses}L
+            </div>
+          </div>
+        )}
         <div className="rating-chip overall">
           <div className="rk">Overall</div>
           {profile.overall !== null ? (
@@ -179,6 +193,8 @@ function PlayerPage() {
           <RatingGraph ratings={series} />
         </>
       )}
+
+      <TournamentHistory steamId={profile.steamId} />
 
       {profile.history.length === 0 ? (
         <p className="empty">No ranked games yet.</p>
@@ -244,5 +260,44 @@ function PlayerPage() {
         </table>
       )}
     </main>
+  );
+}
+
+// The tournaments this player has played in, with their place in finished
+// ones (a trophy for the top three). Hidden until they've played one.
+function TournamentHistory({ steamId }: { steamId: string }) {
+  const [rows, setRows] = useState<TournamentHistoryRow[]>([]);
+  useEffect(() => {
+    let alive = true;
+    tournamentHistory({ data: { steamId } })
+      .then((r) => alive && setRows(r))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [steamId]);
+  if (rows.length === 0) return null;
+  return (
+    <section className="t-history">
+      <h2>Tournaments</h2>
+      <ul>
+        {rows.map((r) => (
+          <li key={r.slug} data-place={r.place !== null && r.place <= 3 ? r.place : undefined}>
+            <span className="t-place">
+              {r.place !== null && r.place <= 3 && <span aria-hidden>🏆 </span>}
+              {r.label ?? (r.status === 'active' ? 'Playing' : '')}
+            </span>
+            <Link to="/tournaments/$slug" params={{ slug: r.slug }}>
+              {r.title}
+            </Link>
+            <span className="dim">
+              {r.players} players
+              {r.finishedAt &&
+                ` · ${new Date(r.finishedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

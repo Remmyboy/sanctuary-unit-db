@@ -13,8 +13,10 @@ interface PlayerRow {
   persona_name: string;
   avatar_url: string | null;
   is_admin: boolean;
+  is_host: boolean;
   banned_at: Date | null;
   open_match_id: string | null;
+  tournament_matches: number;
 }
 
 // One round trip: this runs at the top of every server function, so the
@@ -24,11 +26,16 @@ export async function loadSessionPlayer(): Promise<Me | null> {
   if (!session) return null;
   const rows = await sql()<PlayerRow[]>`
     select p.id, p.steam_id, coalesce(p.display_name, p.persona_name) as persona_name,
-           p.avatar_url, p.is_admin, p.banned_at,
+           p.avatar_url, p.is_admin, p.is_host, p.banned_at,
            (select mp.match_id
             from match_participants mp join matches m on m.id = mp.match_id
             where mp.player_id = p.id and m.status in ('in_progress', 'reported', 'disputed')
-            limit 1) as open_match_id
+            limit 1) as open_match_id,
+           (select count(*)::int
+            from tournament_matches tm
+            join tournament_stages ts on ts.id = tm.stage_id join tournaments t on t.id = ts.tournament_id
+            where (tm.player_a = p.id or tm.player_b = p.id) and tm.state in ('ready', 'reported', 'disputed')
+              and t.status = 'active') as tournament_matches
     from players p where p.id = ${session.playerId}`;
   const player = rows[0];
   if (!player || player.banned_at) return null;
@@ -38,7 +45,9 @@ export async function loadSessionPlayer(): Promise<Me | null> {
     personaName: player.persona_name,
     avatarUrl: player.avatar_url,
     isAdmin: player.is_admin,
+    isHost: player.is_host,
     openMatchId: player.open_match_id,
+    tournamentMatches: player.tournament_matches,
   };
 }
 
@@ -52,5 +61,12 @@ export async function requirePlayer(): Promise<Me> {
 export async function requireAdmin(): Promise<Me> {
   const me = await requirePlayer();
   if (!me.isAdmin) throw new Error('Admins only');
+  return me;
+}
+
+// Tournament hosts (and the admin, who can do anything a host can).
+export async function requireHost(): Promise<Me> {
+  const me = await requirePlayer();
+  if (!me.isHost && !me.isAdmin) throw new Error('Tournament hosts only');
   return me;
 }

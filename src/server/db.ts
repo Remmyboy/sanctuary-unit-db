@@ -32,7 +32,9 @@ function connect(): Sql {
   if (!url) throw new Error('DATABASE_URL (or POSTGRES_URL) must be set (see .env.example)');
   return postgres(url, {
     prepare: false,
-    ssl: 'require',
+    // TLS everywhere but a database on this machine (the integration tests'
+    // in-memory Postgres).
+    ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(url) ? false : 'require',
     max: 4,
     // Idle sockets go before the pooler is likely to drop them; none lives
     // past half an hour; connecting is bounded too.
@@ -116,6 +118,16 @@ guarded.end = (opts?: { timeout?: number }) => {
   client = null;
   return old ? old.end(opts) : Promise.resolve();
 };
+
+// A transaction: everything in `fn` runs on one connection and commits
+// together, or not at all. The watchdog covers the whole transaction, so
+// keep it to a handful of queries. `tx` is the plain client: no per-query
+// watchdog inside.
+export type Tx = postgres.TransactionSql;
+
+export function transaction<T>(fn: (tx: Tx) => Promise<T>, label = 'transaction'): Promise<T> {
+  return guard(raw().begin(fn) as PromiseLike<T>, label);
+}
 
 export function sql(): Sql {
   return guarded as unknown as Sql;
