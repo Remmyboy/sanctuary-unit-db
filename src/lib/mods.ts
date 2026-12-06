@@ -85,7 +85,7 @@ export const MODS: Mod[] = [
   {
     id: 'SanctuaryHud',
     name: 'SanctuaryDB HUD',
-    version: '0.22.1',
+    version: '0.22.3',
     tagline:
       'A mini-map, a proper economy readout, reclaim values, build timers, alerts and post-match stats.',
     features: [
@@ -111,7 +111,7 @@ export const MODS: Mod[] = [
       },
       {
         title: 'Cleaner bottom panels',
-        text: 'Only the orders and build options your selection really has, and a unit card you can read at a glance. Stop works and transports get a working Load button, where the game’s own don’t. One switch brings the originals back.',
+        text: 'Only the orders and build options your selection really has, and a unit card you can read at a glance. Stop works, Patrol gets a button and transports get a working Load button, where the game’s own don’t. One switch brings the originals back.',
       },
       {
         title: 'Find your commander',
@@ -155,7 +155,7 @@ export const MODS: Mod[] = [
   {
     id: 'EcoManager',
     name: 'Eco Manager',
-    version: '0.9.4',
+    version: '0.9.5',
     tagline: 'See what’s eating your economy, and upgrade extractors without babysitting them.',
     features: [
       {
@@ -183,7 +183,7 @@ export const MODS: Mod[] = [
   {
     id: 'IdleEngineers',
     name: 'Idle Engineers',
-    version: '0.7.4',
+    version: '0.7.5',
     tagline: 'Never lose track of an engineer or factory with nothing to do.',
     features: [
       {
@@ -203,7 +203,7 @@ export const MODS: Mod[] = [
   {
     id: 'BuildHotkeys',
     name: 'Build Hotkeys',
-    version: '0.7.0',
+    version: '0.7.1',
     tagline:
       'One key per kind of unit, the same on every faction, and the game’s own keys wherever you want them.',
     features: [
