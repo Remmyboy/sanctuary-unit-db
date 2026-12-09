@@ -10,6 +10,7 @@ import { createServerFn } from '@tanstack/react-start';
 import { sql } from './db';
 import { loadSessionPlayer, requireAdmin } from './player';
 import {
+  hasDatabase,
   loadSettings,
   queueSize,
   rankedState,
@@ -44,6 +45,9 @@ async function visible(): Promise<{ ok: boolean; isAdmin: boolean }> {
 // ---- public reads -------------------------------------------------------------------
 
 export const rankedStatus = createServerFn().handler(async (): Promise<RankedStatusView> => {
+  if (!hasDatabase()) {
+    return { launched: false, open: false, season: null, nextSeason: null, inQueue: 0, canPreview: false };
+  }
   const [state, v] = await Promise.all([rankedState(sql()), viewer()]);
   const show = state.launched || v.isAdmin;
   return {

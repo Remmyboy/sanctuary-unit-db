@@ -240,3 +240,7 @@ export const LEGACY_CLOSED_MESSAGE =
 export async function legacyLadderClosed(nowMs = Date.now()): Promise<boolean> {
   return (await rankedState(sql(), nowMs)).launched;
 }
+
+// A build with no database (the static e2e server) has no ranked either: the
+// nav and /play ask on every page, and should hear "not launched", not a 500.
+export const hasDatabase = (): boolean => !!process.env.DATABASE_URL;
