@@ -7,6 +7,7 @@
   "//": "`build` only bundles the site — it never touches the game install. `extract`/`icons`/`refresh` are the local-only scripts that need the game.",
   "scripts": {
     "dev": "vite dev",
+    "dev:ranked": "node scripts/ranked-dev-server.js",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "extract": "node scripts/extract.js",

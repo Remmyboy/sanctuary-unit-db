@@ -8755,3 +8755,180 @@ a.t-cell:hover {
 .t-warning::before {
   content: '⚠ ';
 }
+
+/* ---- Ranked v2 ---------------------------------------------------------- */
+
+.ranked {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 18px 16px 60px;
+}
+.ranked-preview {
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  border: 1px dashed var(--warn);
+  border-radius: var(--radius);
+  color: var(--warn);
+  font-size: 13px;
+}
+.ranked-season {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.ranked-season p {
+  margin: 0;
+}
+.ranked-tiers {
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.ranked-tiers .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ranked-tiers .chip[aria-pressed='true'] {
+  border-color: var(--rank, var(--accent));
+}
+.ranked-table td {
+  vertical-align: middle;
+}
+.ranked-player {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ranked-player img {
+  border-radius: 4px;
+}
+.ranked-rank {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ranked-rank.big {
+  gap: 12px;
+}
+.rank-badge {
+  position: relative;
+  display: inline-block;
+  flex: none;
+}
+.rank-badge svg {
+  display: block;
+}
+.rank-badge-unit {
+  position: absolute;
+  left: 25%;
+  top: 18%;
+  display: grid;
+  place-items: center;
+}
+.rank-badge-unit .unit-icon {
+  width: 100%;
+  height: 100%;
+}
+.rank-badge-q {
+  fill: var(--text-faint);
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+}
+.rating-chip.ranked-chip {
+  min-width: 260px;
+}
+.ranked-profile section,
+.ranked-admin section {
+  margin-top: 24px;
+}
+.ranked-profile h2,
+.ranked-admin h2 {
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+td[data-outcome='win'] {
+  color: var(--good);
+}
+td[data-outcome='loss'] {
+  color: var(--bad);
+}
+.ranked-versus {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+.ranked-side {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+}
+.ranked-side[data-outcome='win'] {
+  border-color: color-mix(in srgb, var(--good) 45%, var(--border));
+}
+.ranked-side-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.ranked-side-head img {
+  border-radius: 5px;
+}
+.ranked-outcome {
+  margin-left: auto;
+  font-family: var(--font-display);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.ranked-side[data-outcome='win'] .ranked-outcome {
+  color: var(--good);
+}
+.ranked-side[data-outcome='loss'] .ranked-outcome {
+  color: var(--bad);
+}
+.ranked-admin {
+  max-width: 980px;
+}
+.ranked-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+}
+.ranked-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.ranked-form input,
+.ranked-form select {
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+  color: var(--text);
+  font: inherit;
+}
+.ranked-form.inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.ranked-form.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+.ranked-season-card table {
+  margin: 8px 0;
+}

@@ -19,6 +19,7 @@ import { authenticate, bad, json, loadModMatch, logSlow, readJson } from '../ser
 import { factionsInput, heartbeatQueue, joinQueue, leaveQueue, playStatus } from '../server/queue';
 import { MODES, isMode, type Mode } from '../lib/ladder-modes';
 import { parseModSignal } from '../lib/mm';
+import { LEGACY_CLOSED_MESSAGE, legacyLadderClosed } from '../server/ranked/core';
 
 // A game the player is in right now, as the game shows it: everything a
 // player needs to host or join it by hand without the site open. `slot` is
@@ -99,6 +100,7 @@ export const Route = createFileRoute('/api/mm/queue')({
 
         // Leave first, so a body naming a mode in both ends up queued in it.
         await leaveQueue(me.playerId, leave);
+        if (join.length > 0 && (await legacyLadderClosed())) return bad(410, LEGACY_CLOSED_MESSAGE);
         if (join.length > 0) {
           const factions = factionsInput(body.factions);
           for (const mode of join) await joinQueue(me.playerId, mode, factions, mod);

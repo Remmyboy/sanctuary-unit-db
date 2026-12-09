@@ -13,6 +13,7 @@
 // Server only.
 
 import { sql } from './db';
+import { LEGACY_CLOSED_MESSAGE, legacyLadderClosed } from './ranked/core';
 import { recordPresence } from './presence';
 import { LIVE_GAMES_SQL, WAITING_SQL, toCounts } from './queue-counts';
 import { LADDER_MAPS } from '../lib/ladder-maps';
@@ -139,6 +140,8 @@ export async function joinQueue(
   factions: Faction[],
   mod: ModSignal | null,
 ): Promise<void> {
+  // Ranked v2's cutover closes these queues for good.
+  if (await legacyLadderClosed()) throw new Error(LEGACY_CLOSED_MESSAGE);
   if ((await unfinishedFor(playerId)).matchId) return;
   if (mod) await recordPresence(playerId, mod);
 

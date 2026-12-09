@@ -32,10 +32,13 @@ export interface ModPlayer {
 
 // Verifies the ticket with Steam, makes sure the player exists (a mod user
 // may play a match before ever signing in on the site) and mints a token.
+// `identity` is the string the ticket was minted with: the mod's, or the
+// game's own for ranked v2 (RANKED_TICKET_IDENTITY).
 export async function mintSession(
   ticket: string,
+  identity: string = TICKET_IDENTITY,
 ): Promise<{ token: string; player: ModPlayer; expiresAt: Date } | null> {
-  const steamId = await verifyWebApiTicket(ticket, TICKET_IDENTITY);
+  const steamId = await verifyWebApiTicket(ticket, identity);
   if (!steamId) return null;
 
   const persona = await fetchPersona(steamId);
@@ -45,14 +48,40 @@ export async function mintSession(
     on conflict (steam_id) do update set last_seen_at = now()
     returning id, coalesce(display_name, persona_name) as persona_name, banned_at`;
   if (!player || player.banned_at) return null;
+  return issueToken({ playerId: player.id, steamId, personaName: player.persona_name });
+}
 
+async function issueToken(player: ModPlayer): Promise<{ token: string; player: ModPlayer; expiresAt: Date }> {
   const token = randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + SESSION_TTL_H * 3_600_000);
   await sql()`
     with tidy as (delete from mm_sessions where expires_at < now())
     insert into mm_sessions (token_hash, player_id, expires_at)
-    values (${hash(token)}, ${player.id}, ${expiresAt})`;
-  return { token, player: { playerId: player.id, steamId, personaName: player.persona_name }, expiresAt };
+    values (${hash(token)}, ${player.playerId}, ${expiresAt})`;
+  return { token, player, expiresAt };
+}
+
+// Test environments only: lets one machine and one Steam account play both
+// sides of a ranked match. On when RANKED_DEV_LOGIN=1, and never on a
+// production deployment whatever the flag says.
+export function devLoginEnabled(): boolean {
+  return process.env.RANKED_DEV_LOGIN === '1' && process.env.VERCEL_ENV !== 'production';
+}
+
+// A session for a made-up player (no Steam check). Callers check
+// devLoginEnabled() first.
+export async function mintDevSession(
+  steamId: string,
+  name: string,
+): Promise<{ token: string; player: ModPlayer; expiresAt: Date } | null> {
+  if (!devLoginEnabled()) return null;
+  const [player] = await sql()<{ id: string; persona_name: string; banned_at: Date | null }[]>`
+    insert into players (steam_id, persona_name)
+    values (${steamId}, ${name})
+    on conflict (steam_id) do update set persona_name = excluded.persona_name, last_seen_at = now()
+    returning id, coalesce(display_name, persona_name) as persona_name, banned_at`;
+  if (!player || player.banned_at) return null;
+  return issueToken({ playerId: player.id, steamId, personaName: player.persona_name });
 }
 
 // The player behind `Authorization: Bearer <token>`, or null (→ 401, and the
