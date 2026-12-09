@@ -26,6 +26,7 @@ import { fetchQueueCounts } from '../lib/queue-counts';
 import { applyStatus, isQueued, markJoining, refreshQueue, useQueueState } from '../lib/queue-watch';
 import { useVisiblePoll } from '../lib/use-visible-poll';
 import { queueJoin, queueLeave } from '../server/queue-fns';
+import { rankedStatus } from '../server/ranked-fns';
 import type { Me, PlayStatus, QueueCounts } from '../lib/ladder-types';
 
 // The public counts are served from a 30 s CDN cache (a further 90 s stale);
@@ -79,6 +80,17 @@ function PlayPage() {
   // A Queue or Leave click handed to the game, until its queue shows it.
   const [pending, setPending] = useState<{ mode: Mode; inQueue: boolean } | null>(null);
   const [factions, setFactions] = useState<Faction[]>(loadFactions);
+  // After ranked v2's cutover this page only explains where ranked went.
+  const [rankedMoved, setRankedMoved] = useState(false);
+  useEffect(() => {
+    let live = true;
+    rankedStatus()
+      .then((s) => live && setRankedMoved(s.launched))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   const navigate = useNavigate();
   const alive = useRef(true);
   // The answer already in hand when this page opened: the redirect below
@@ -131,8 +143,10 @@ function PlayPage() {
     setError(null);
     try {
       applyStatus(await fn());
-    } catch {
-      if (alive.current) setError('Something went wrong — try again.');
+    } catch (e) {
+      const msg = (e as Error | null)?.message ?? '';
+      if (alive.current)
+        setError(/moved into the game/.test(msg) ? msg : 'Something went wrong — try again.');
     } finally {
       if (alive.current) setBusy(null);
     }
@@ -197,6 +211,12 @@ function PlayPage() {
         </span>
       </div>
       <main className="play">
+        {rankedMoved && (
+          <p className="ranked-preview">
+            Ranked has moved into the game: queue from the Ranked menu in Sanctuary. Standings, matches and
+            replays are on the <Link to="/ranked">Ranked</Link> page; the queues below are closed.
+          </p>
+        )}
         {me === null && (
           <div className="queue-widget play-signin">
             <p className="dim">
@@ -232,7 +252,7 @@ function PlayPage() {
                   : (counts?.waiting[mode] ?? status?.queues[mode].waiting ?? null)
               }
               signedIn={signedIn}
-              blocked={blocked}
+              blocked={blocked || rankedMoved}
               busy={busy === mode}
               factions={factions}
               bridge={bridge}

@@ -2,7 +2,7 @@
 // brand, the nav in three groups and a centred slot (the units page portals
 // its search here).
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useRouterState } from '@tanstack/react-router';
 import { SITE_REPO } from '../lib/mods';
 import { AuthChip } from './AuthChip';
@@ -55,8 +55,26 @@ function BrandMark({ size }: { size: number }) {
   );
 }
 
+function useRankedLive(): boolean {
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/v2/ranked/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s: { launched?: boolean } | null) => alive && setLive(s?.launched === true))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return live;
+}
+
 export function Header() {
   const ref = useRef<HTMLElement>(null);
+  // Ranked v2 joins the nav only once its first season has started (the
+  // cutover); until then the page exists but nothing links to it.
+  const rankedLive = useRankedLive();
   // /compare is part of the Units section but not under its path, so the
   // Units link has to be told to light up there.
   const onCompare = useRouterState({ select: (s) => s.location.pathname === '/compare' });
@@ -102,6 +120,11 @@ export function Header() {
       <nav className="nav" aria-label="Site">
         {NAV.map((group) => (
           <div className="nav-group" key={group.label} role="group" aria-label={group.label}>
+            {group.label === 'Multiplayer' && rankedLive && (
+              <Link to="/ranked" className="navlink" activeProps={{ className: 'navlink active' }}>
+                Ranked
+              </Link>
+            )}
             {group.links.map(([to, label]) => (
               <Link
                 key={to}
