@@ -6,6 +6,8 @@
 // checks an object's size, and deletes.
 //
 // Env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET.
+// R2_ENDPOINT (optional) replaces the Cloudflare host, for a local
+// S3-compatible store (npm run dev:ranked starts one).
 
 import { AwsClient } from 'aws4fetch';
 
@@ -34,7 +36,7 @@ function client(): R2 {
       service: 's3',
       region: 'auto',
     }),
-    base: `https://${e.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${e.R2_BUCKET}`,
+    base: `${e.R2_ENDPOINT?.replace(/\/$/, '') ?? `https://${e.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`}/${e.R2_BUCKET}`,
   };
   return r2;
 }
