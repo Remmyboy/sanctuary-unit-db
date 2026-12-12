@@ -104,7 +104,16 @@ export default defineConfig(({ mode, command }) => {
       // sends those requests (and only those) to the server, where the `/`
       // route answers with a page about the unit (src/lib/link-preview.ts).
       // The function sees the original URL, so the query comes through.
-      nitro({ vercel: { config: { version: 3, routes: [PREVIEW_CRAWLER_ROUTE] } } }),
+      //
+      // The game's ranked polls are held open for up to `longPollS` (50 s at
+      // most, src/lib/ranked/settings.ts), so functions may run for a minute:
+      // the most a Hobby plan allows without Fluid compute.
+      nitro({
+        vercel: {
+          config: { version: 3, routes: [PREVIEW_CRAWLER_ROUTE] },
+          functions: { maxDuration: 60 },
+        },
+      }),
       viteReact(),
       // The mods page's "Download everything" zip, merged from the mod releases.
       modBundle(site),
