@@ -95,13 +95,36 @@ shipped in the client. Banned accounts get `403`.
 ```
 
 While queued, or while a match is anywhere before `playing`, the game polls
-`POST /api/v2/ranked/queue {"action":"poll"}` **every 2 seconds**. The poll is
-also the heartbeat: a queue entry with no poll for 15 seconds is dropped.
-Every poll returns the full state, so the game never needs to remember what it
-asked for; it renders `state` and acts on `match.phase`.
+`POST /api/v2/ranked/queue {"action":"poll"}` in a loop. The poll is also the
+heartbeat: a queue entry with no poll for 15 seconds is dropped. Every poll
+returns the full state, so the game never needs to remember what it asked
+for; it renders `state` and acts on `match.phase`.
+
+**Polls are long-polls.** Every answer carries a `stateKey`. Send it back as
+`since` on the next poll and the server holds the request open until
+something changes (a match is found, the opponent accepts, the lobby is
+posted, a deadline passes…), then answers at once. If nothing changes it
+answers after about 25 seconds with the same `stateKey`, and the game simply
+polls again. So the loop is:
+
+1. Poll with the last `stateKey` as `since` (none on the first poll).
+2. Act on the answer.
+3. Wait `pollMs` (normally 0), then go to 1.
+
+Give the request a client timeout of at least 60 seconds. `pollMs` is the
+server's safety valve: if it ever turns holding off, answers come back at
+once with `pollMs` set (2000 by default) and the same loop becomes ordinary
+timed polling, with no game update needed. A poll without `since` is never
+held, so a client that ignores all this still works if it waits `pollMs`
+(or 2 seconds when it is 0) between polls. That's far more calls, though:
+Vercel bills per call, so please use `since`.
+
+Actions (`join`, `leave`, accept, lobby, events, reports) are never held. The
+answer to an action is the new state; the next poll after it can send that
+answer's `stateKey`.
 
 During `playing` the game stops polling. After the game ends it reports, then
-polls `GET /api/v2/ranked/match/{id}` every 3 seconds until `phase` is
+polls `GET /api/v2/ranked/match/{id}?since=…` the same way until `phase` is
 `completed`, `disputed` or `voided`, to show the result screen.
 
 What each side does in each phase:
@@ -191,7 +214,7 @@ set, is `{ "until": "…", "offenses": 4 }`.
 ```json
 { "action": "join", "faction": "Random", "buildId": 21734410, "region": "eu" }
 { "action": "leave" }
-{ "action": "poll" }
+{ "action": "poll", "since": "3f9a0c1b7d2e4a65" }
 ```
 
 `region` is optional and free-form (`eu`, `na`, `sa`, `asia`, `oce`, …). It
@@ -205,10 +228,14 @@ Response, to every action:
   "state": "idle | queued | match",
   "queue": { "joinedAt": "…", "faction": "Random", "inQueue": 14 },
   "match": null,
-  "lockout": null
+  "lockout": null,
+  "stateKey": "3f9a0c1b7d2e4a65",
+  "pollMs": 0
 }
 ```
 
+`since` is optional; see "The ranked loop" for long-polling. `stateKey`
+ignores `queue.inQueue`, which changes too often to be worth waking for.
 `queue` is set while `state` is `queued`; `match` (below) while it is `match`.
 A join while locked out answers `409 locked_out` with `lockout`. A join from a
 build below the minimum answers `409 build_too_old` with `minBuild`.
@@ -331,7 +358,8 @@ Both players send this when the game ends, however it ends.
 
 ### `GET /api/v2/ranked/match/{id}`
 
-→ `{ apiVersion, match }`. Any participant; for the result screen.
+`?since=<stateKey>` optional. → `{ apiVersion, match, stateKey, pollMs }`.
+Any participant; for the result screen. Long-polls like the queue poll.
 
 ### `GET /api/v2/ranked/player/{steamId}` (no auth)
 
@@ -467,14 +495,14 @@ What the game needs to build, in order:
 - [ ] Steam web-API ticket with identity `sanctuarydb-ranked`; token cache; re-mint on 401.
 - [ ] Ranked menu: `GET /ranked/status` and `/ranked/me`; show season, rank badge, LP, lockout.
 - [ ] Faction picker (EDA / Chosen / Guard / Random) and Queue / Leave buttons.
-- [ ] 2-second poll loop while queued or in setup; render `state` and `match.phase`.
+- [ ] Long-poll loop while queued or in setup (send `since`, wait `pollMs`, 60 s timeout); render `state` and `match.phase`.
 - [ ] Accept prompt with a 10-second countdown.
 - [ ] Host: create a private Steam lobby on the given map with the given slots and factions; post `lobbyId`.
 - [ ] Guest: join by `lobbyId`; post `joined`.
 - [ ] Both: post `started` when the simulation begins; `failed` or `left` when appropriate.
 - [ ] Lock ranked lobbies: no slot, faction, map or settings changes; no observers; no AI.
 - [ ] End-of-game report with winner, game-time duration, end reason, and the host's state hash at the deciding tick.
-- [ ] Result screen: poll the match until it settles; show LP change, promotion/demotion, placement progress.
+- [ ] Result screen: long-poll the match until it settles; show LP change, promotion/demotion, placement progress.
 - [ ] Automatic replay and stats upload after every ranked game.
 - [ ] Custom games: derive `gameId` from the lobby's game-server id; every client reports eligible games to `/ratings/game`.
 - [ ] Lobby auto-balance using `/ratings/lookup` (optional, but it's what the global rating is for).
