@@ -5,10 +5,10 @@
 //   GET /api/v2/ranked/match/{id}[?since=…] → { apiVersion, match, stateKey, pollMs }
 
 import { createFileRoute } from '@tanstack/react-router';
-import { loadSettings, rankedState, rankedTx } from '../server/ranked/core';
+import { loadSettings } from '../server/ranked/core';
 import { sql } from '../server/db';
 import { gamePlayer, isMatchId, notFound, v2 } from '../server/ranked/http';
-import { gameMatchView, loadMatch, tick } from '../server/ranked/match';
+import { matchBody, readGameMatch } from '../server/ranked/match-http';
 import { holdWhileUnchanged, isStateKey, stateKey } from '../server/ranked/long-poll';
 import type { GameMatchView } from '../lib/ranked/types';
 
@@ -24,23 +24,12 @@ export const Route = createFileRoute('/api/v2/ranked/match/$id')({
         const match = await holdWhileUnchanged<GameMatchView | null>({
           since: isStateKey(since) ? since : null,
           holdMs: settings.longPollS * 1000,
-          read: () =>
-            rankedTx(async (tx) => {
-              await tick(tx);
-              const m = await loadMatch(tx, params.id);
-              if (!m || !m.players.some((p) => p.player_id === me.playerId)) return null;
-              const season = (await rankedState(tx)).seasons.find((s) => s.id === m.match.season_id) ?? null;
-              return gameMatchView(m, me.playerId, season);
-            }, 'ranked match get'),
+          read: () => readGameMatch(params.id, me.playerId),
           key: (m) => (m ? stateKey(m) : null),
           signal: request.signal,
         });
         if (!match) return notFound();
-        return v2(200, {
-          match,
-          stateKey: stateKey(match),
-          pollMs: settings.longPollS > 0 ? 0 : settings.pollMs,
-        });
+        return v2(200, matchBody(match, settings));
       },
     },
   },

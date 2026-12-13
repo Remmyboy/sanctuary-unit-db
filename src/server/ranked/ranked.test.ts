@@ -218,6 +218,72 @@ describe('ranked v2', () => {
     expect(plain.pollMs).toBe(3000);
   });
 
+  it('holds the first report until the other one settles the match', async () => {
+    process.env.RANKED_DEV_LOGIN = '1';
+    const mm = await import('../mm');
+    const { Route } = await import('../../routes/api.v2.ranked.match.$id_.report');
+    const post = (
+      Route.options as unknown as {
+        server: {
+          handlers: { POST: (ctx: { request: Request; params: { id: string } }) => Promise<Response> };
+        };
+      }
+    ).server.handlers.POST;
+    await season();
+    const s = (await mm.mintDevSession('76561197000099002', 'A'))!;
+    const a = { id: s.player.playerId, steamId: s.player.steamId };
+    const b = await player();
+    const report = {
+      winnerSteamId: a.steamId,
+      durationS: 900,
+      endReason: 'commander_killed' as const,
+      checksum: 'ab',
+    };
+    const playing = async (b: { id: string }) => {
+      const id = await matched(a.id, b.id);
+      await core.rankedTx((tx) => mt.accept(tx, id, a.id, true));
+      await core.rankedTx((tx) => mt.accept(tx, id, b.id, true));
+      const m = await core.rankedTx((tx) => mt.loadMatch(tx, id));
+      const host = m!.match.host_player_id;
+      const guest = host === a.id ? b.id : a.id;
+      await core.rankedTx((tx) => mt.postLobby(tx, id, host, 'L1'));
+      await core.rankedTx((tx) => mt.postEvent(tx, id, guest, 'joined', null));
+      await core.rankedTx((tx) => mt.postEvent(tx, id, host, 'started', null));
+      await core.rankedTx((tx) => mt.postEvent(tx, id, guest, 'started', null));
+      return id;
+    };
+    const send = async (id: string) => {
+      const res = await post({
+        params: { id },
+        request: new Request(`http://x/api/v2/ranked/match/${id}/report`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(report),
+        }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as { match: { phase: string; result: unknown }; stateKey: string };
+    };
+
+    // The other report lands while A's is held: A gets the settled match.
+    const id = await playing(b);
+    const held = send(id);
+    await new Promise((r) => setTimeout(r, 300));
+    await core.rankedTx((tx) => mt.postReport(tx, id, b.id, { ...report, buildId: null }));
+    const settled = await held;
+    expect(settled.match.phase).toBe('completed');
+    expect(settled.match.result).not.toBeNull();
+
+    // No other report: the hold runs out and A gets "reporting". (A wide
+    // search range: the win moved A's MMR away from a new opponent's.)
+    await pg.query(`update ranked_settings set config = '{"reportHoldS":1,"searchStart":2000}'`);
+    const id2 = await playing(await player());
+    const started = Date.now();
+    const lone = await send(id2);
+    expect(lone.match.phase).toBe('reporting');
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+  });
+
   it('a decline is a dodge and requeues the other player', async () => {
     await season();
     const a = await player();
