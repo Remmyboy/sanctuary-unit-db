@@ -55,6 +55,8 @@ const SETTING_HELP: Partial<Record<keyof RankedSettings, string>> = {
   joinS: 'guest join timeout (s)',
   startS: 'start timeout (s)',
   heartbeatS: 'queue drops after (s) without a poll',
+  longPollS: 'hold polls open for (s), 0 = off',
+  pollMs: 'pause between polls when not held (ms)',
   confirmMin: 'lone-report confirm window (min)',
   abandonH: 'void unreported games after (h)',
   voidUnderS: 'void games shorter than (s)',

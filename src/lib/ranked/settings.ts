@@ -25,6 +25,11 @@ export interface RankedSettings {
   joinS: number;
   startS: number;
   heartbeatS: number;
+  // Polling: how long a poll that sends `since` is held open waiting for a
+  // change (0 turns long-polling off), and the pause the game takes between
+  // polls when it is off.
+  longPollS: number;
+  pollMs: number;
   confirmMin: number;
   abandonH: number;
   voidUnderS: number;
@@ -53,6 +58,8 @@ export const DEFAULT_SETTINGS: RankedSettings = {
   joinS: 30,
   startS: 60,
   heartbeatS: 15,
+  longPollS: 25,
+  pollMs: 2000,
   confirmMin: 15,
   abandonH: 3,
   voidUnderS: 120,
@@ -80,6 +87,8 @@ const BOUNDS: Record<Exclude<keyof RankedSettings, 'lockoutMinutes'>, [number, n
   joinS: [5, 600],
   startS: [5, 1200],
   heartbeatS: [5, 120],
+  longPollS: [0, 50],
+  pollMs: [500, 30000],
   confirmMin: [1, 1440],
   abandonH: [1, 48],
   voidUnderS: [0, 1800],

@@ -174,6 +174,50 @@ describe('ranked v2', () => {
     expect(board.map((e) => e.steamId)).toEqual([a.steamId, b.steamId]);
   });
 
+  it('holds a poll open until a match is found', async () => {
+    process.env.RANKED_DEV_LOGIN = '1';
+    const mm = await import('../mm');
+    const { Route } = await import('../../routes/api.v2.ranked.queue');
+    const post = (
+      Route.options as unknown as {
+        server: { handlers: { POST: (ctx: { request: Request }) => Promise<Response> } };
+      }
+    ).server.handlers.POST;
+    await season();
+    const a = (await mm.mintDevSession('76561197000099001', 'A'))!;
+    const b = await player();
+    const call = async (body: unknown) => {
+      const res = await post({
+        request: new Request('http://x/api/v2/ranked/queue', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${a.token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+      });
+      return (await res.json()) as { state: string; stateKey: string; pollMs: number };
+    };
+
+    const joined = await call({ action: 'join', faction: 'Random', buildId: 100 });
+    expect(joined.state).toBe('queued');
+    expect(joined.pollMs).toBe(0);
+
+    // Unchanged state: the poll is held, and wakes when the opponent joins.
+    const started = Date.now();
+    const held = call({ action: 'poll', since: joined.stateKey });
+    await new Promise((r) => setTimeout(r, 300));
+    await join_(b.id);
+    const woke = await held;
+    expect(woke.state).toBe('match');
+    expect(woke.stateKey).not.toBe(joined.stateKey);
+    expect(Date.now() - started).toBeLessThan(5000);
+
+    // Long-polling off: answered at once, with the pause to take instead.
+    await pg.query(`update ranked_settings set config = '{"longPollS":0,"pollMs":3000}'`);
+    const plain = await call({ action: 'poll', since: woke.stateKey });
+    expect(plain.stateKey).toBe(woke.stateKey);
+    expect(plain.pollMs).toBe(3000);
+  });
+
   it('a decline is a dodge and requeues the other player', async () => {
     await season();
     const a = await player();
