@@ -57,6 +57,7 @@ const SETTING_HELP: Partial<Record<keyof RankedSettings, string>> = {
   heartbeatS: 'queue drops after (s) without a poll',
   longPollS: 'hold polls open for (s), 0 = off',
   pollMs: 'pause between polls when not held (ms)',
+  reportHoldS: 'first report waits for the other (s), 0 = off',
   confirmMin: 'lone-report confirm window (min)',
   abandonH: 'void unreported games after (h)',
   voidUnderS: 'void games shorter than (s)',

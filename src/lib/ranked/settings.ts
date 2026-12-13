@@ -30,6 +30,8 @@ export interface RankedSettings {
   // polls when it is off.
   longPollS: number;
   pollMs: number;
+  // How long a first report's answer waits for the other player's report.
+  reportHoldS: number;
   confirmMin: number;
   abandonH: number;
   voidUnderS: number;
@@ -60,6 +62,7 @@ export const DEFAULT_SETTINGS: RankedSettings = {
   heartbeatS: 15,
   longPollS: 25,
   pollMs: 2000,
+  reportHoldS: 10,
   confirmMin: 15,
   abandonH: 3,
   voidUnderS: 120,
@@ -89,6 +92,7 @@ const BOUNDS: Record<Exclude<keyof RankedSettings, 'lockoutMinutes'>, [number, n
   heartbeatS: [5, 120],
   longPollS: [0, 50],
   pollMs: [500, 30000],
+  reportHoldS: [0, 30],
   confirmMin: [1, 1440],
   abandonH: [1, 48],
   voidUnderS: [0, 1800],

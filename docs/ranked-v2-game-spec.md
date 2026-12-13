@@ -119,12 +119,16 @@ held, so a client that ignores all this still works if it waits `pollMs`
 (or 2 seconds when it is 0) between polls. That's far more calls, though:
 Vercel bills per call, so please use `since`.
 
-Actions (`join`, `leave`, accept, lobby, events, reports) are never held. The
-answer to an action is the new state; the next poll after it can send that
-answer's `stateKey`.
+Actions (`join`, `leave`, accept, lobby, events) are never held. The answer
+to an action is the new state, with its own `stateKey` and `pollMs`; the next
+poll after it can send that `stateKey`.
 
-During `playing` the game stops polling. After the game ends it reports, then
-polls `GET /api/v2/ranked/match/{id}?since=…` the same way until `phase` is
+During `playing` the game stops polling. After the game ends it reports. The
+first report usually arrives a moment before the other player's, so while the
+match is waiting on the other report the `/report` answer is held for up to
+10 seconds and normally comes back already `completed` (or `disputed`). Only
+if it is still `reporting` does the game poll
+`GET /api/v2/ranked/match/{id}?since=…` the same way until `phase` is
 `completed`, `disputed` or `voided`, to show the result screen.
 
 What each side does in each phase:
@@ -343,7 +347,9 @@ Both players send this when the game ends, however it ends.
   the client can (the winner is the opponent). If they can't, the opponent's
   report stands after the 15-minute confirm window.
 
-→ `{ apiVersion, match }`. How reports settle:
+→ `{ apiVersion, match, stateKey, pollMs }`, held for up to 10 seconds while
+the other player's report is outstanding (see "The ranked loop"). How reports
+settle:
 
 | Reports                                            | Outcome                                                    |
 | -------------------------------------------------- | ---------------------------------------------------------- |
